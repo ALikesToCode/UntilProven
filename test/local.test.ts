@@ -22,7 +22,7 @@ let clock: number;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pod-local-'));
-  root = join(dir, '.proof-of-done');
+  root = join(dir, '.untilproven');
   clock = Date.UTC(2026, 10, 25, 9, 0, 0);
 });
 
@@ -37,13 +37,13 @@ interface Result {
 }
 
 /** Runs one command. A person is at the keyboard unless the test says otherwise. */
-async function pod(argv: string[], options: { as?: string; interactive?: boolean; env?: Record<string, string> } = {}): Promise<Result> {
+async function pod(argv: string[], options: { as?: string; cwd?: string; interactive?: boolean; env?: Record<string, string | undefined> } = {}): Promise<Result> {
   const out: string[] = [];
   const err: string[] = [];
   const io: Io = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    cwd: dir,
+    cwd: options.cwd ?? dir,
     env: { POD_USER: options.as ?? 'sam', ...options.env },
     interactive: options.interactive ?? true,
     now: () => (clock += 1000),
@@ -234,7 +234,7 @@ describe('the tool server', () => {
   it('agrees on a protocol version, and falls back to its newest for one it does not know', async () => {
     const { app, options } = server();
     const init = (protocolVersion: string) => handleMessage(app, options, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } });
-    expect(await init('2024-11-05')).toMatchObject({ result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'proof-of-done' } } });
+    expect(await init('2024-11-05')).toMatchObject({ result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'untilproven' } } });
     expect(await init('1999-01-01')).toMatchObject({ result: { protocolVersion: PROTOCOL_VERSIONS[0] } });
   });
 
@@ -289,9 +289,9 @@ describe('the tool server', () => {
       JSON.stringify(AGENT_TOOL_DEFS),
     ].join('\n');
     expect(texts).not.toMatch(/Jira|panel|Rovo|Proof Verifier|Teamwork/);
-    expect(localWording({ rules: ['Keep this.', "What Jira's Teamwork Graph holds."], next: 'Ask a person to add them in the Proof of Done panel.' })).toEqual({
+    expect(localWording({ rules: ['Keep this.', "What Jira's Teamwork Graph holds."], next: 'Ask a person to add them in the UntilProven panel.' })).toEqual({
       rules: ['Keep this.'],
-      next: 'Ask a person to add them with the proof-of-done command.',
+      next: 'Ask a person to add them with the untilproven command.',
     });
   });
 
@@ -438,13 +438,76 @@ describe('the command line', () => {
   });
 
   it('answers a mistake with one line and exit code 2', async () => {
-    expect(await pod(['list'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('proof-of-done init') });
+    expect(await pod(['list'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('untilproven init') });
     await pod(['init']);
     expect(await pod(['frobnicate'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('Unknown command') });
     expect(await pod(['gate'])).toMatchObject({ code: EXIT.error });
     expect(await pod(['gate', 'POD-99'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('no task POD-99') });
     expect(await pod(['show', 'POD-1', '--bogus'])).toMatchObject({ code: EXIT.error, err: 'Unknown option --bogus.' });
-    expect((await pod(['help'])).out).toContain('Usage: proof-of-done');
+    expect((await pod(['help'])).out).toContain('Usage: untilproven');
+  });
+
+  it('keeps reading and writing an existing .proof-of-done folder without creating .untilproven', async () => {
+    const legacy = join(dir, '.proof-of-done');
+    mkdirSync(join(legacy, 'tasks'), { recursive: true });
+    writeFileSync(join(legacy, 'tasks', 'POD-1.md'), '# Legacy task\n\n## Acceptance criteria\n- Still readable\n');
+
+    const nested = join(dir, 'packages', 'app');
+    mkdirSync(nested, { recursive: true });
+    const listed = await pod(['list', '--json'], { cwd: nested });
+    expect(listed.code).toBe(EXIT.ok);
+    expect(JSON.parse(listed.out)).toMatchObject([{ key: 'POD-1', summary: 'Legacy task' }]);
+    expect(listed.err.split('\n')).toHaveLength(1);
+    expect(listed.err).toContain('.proof-of-done');
+    expect(listed.err).toContain('.untilproven');
+
+    const created = await pod(['new', 'Second task', '-c', 'Passes']);
+    expect(created.code).toBe(EXIT.ok);
+    expect(existsSync(join(legacy, 'tasks', 'POD-2.md'))).toBe(true);
+    expect(existsSync(root)).toBe(false);
+
+    const reinit = await pod(['init']);
+    expect(reinit.code).toBe(EXIT.ok);
+    expect(reinit.out).toContain(`Ready: ${legacy}`);
+    expect(reinit.err).toContain('.untilproven');
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it('refuses when both .untilproven and .proof-of-done exist in the same directory', async () => {
+    mkdirSync(join(dir, '.untilproven', 'tasks'), { recursive: true });
+    mkdirSync(join(dir, '.proof-of-done', 'tasks'), { recursive: true });
+
+    const listed = await pod(['list']);
+    expect(listed.code).toBe(EXIT.error);
+    expect(listed.err).toContain('.untilproven');
+    expect(listed.err).toContain('.proof-of-done');
+
+    const reinit = await pod(['init']);
+    expect(reinit.code).toBe(EXIT.error);
+    expect(reinit.err).toContain('.untilproven');
+    expect(reinit.err).toContain('.proof-of-done');
+  });
+
+  it('accepts UNTILPROVEN_* environment variables and keeps POD_* working as fallbacks', async () => {
+    const [tests] = await contract();
+    const submitted = await call('submit-evidence', { criterionId: tests, kind: 'test_run', summary: 'Unit suite on the branch', passed: 43, failed: 0 });
+    const id = submitted.body['evidenceId'] as string;
+
+    const accepted = await pod(['accept', id], {
+      interactive: false,
+      env: { POD_USER: 'legacy-user', UNTILPROVEN_USER: 'new-user', UNTILPROVEN_ALLOW_NONINTERACTIVE: '1' },
+    });
+    expect(accepted.code).toBe(EXIT.ok);
+    expect(accepted.out).toContain('Accepted');
+    expect(accepted.out).toContain('as new-user.');
+
+    await pod(['new', 'Legacy env check', '-c', 'Checks fallback']);
+    const started = await pod(['start', 'POD-2'], {
+      interactive: false,
+      env: { POD_USER: 'legacy-user', POD_ALLOW_NONINTERACTIVE: '1' },
+    });
+    expect(started.code).toBe(EXIT.ok);
+    expect((await json<Shown>(['show', 'POD-2'])).criteria).toHaveLength(1);
   });
 
   it('runs as a program, and survives a reader that stops early', () => {
@@ -452,8 +515,9 @@ describe('the command line', () => {
     const cli = join(__dirname, '../src/local/cli.ts');
     const out = execFileSync(process.execPath, [tsx, cli, 'init'], { cwd: dir, encoding: 'utf8' });
     expect(out).toContain('Ready:');
+    expect(existsSync(root)).toBe(true);
     const status = execFileSync('sh', ['-c', `"${process.execPath}" "${tsx}" "${cli}" help | head -1; echo "exit \${PIPESTATUS:-0}"`], { cwd: dir, encoding: 'utf8' });
-    expect(status).toContain('Proof of Done');
+    expect(status).toContain('UntilProven');
     expect(status).not.toContain('EPIPE');
   }, 30_000);
 });

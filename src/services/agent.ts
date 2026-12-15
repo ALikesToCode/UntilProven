@@ -119,7 +119,7 @@ const HOW_TO_PROVE: Record<RequiredKind, string> = {
   build: 'Submit a build with its result, and a link or a commit.',
   pull_request: 'Submit a pull request with its link and its state.',
   document: 'Submit a document with its link.',
-  attestation: 'Only a person can prove this one. Ask a person to add their attestation in the Proof of Done panel.',
+  attestation: 'Only a person can prove this one. Ask a person to add their attestation in the UntilProven panel.',
   other: 'Submit a link, or the excerpt that shows it.',
 };
 
@@ -283,10 +283,10 @@ function overallNext(view: ContractView): string {
   if (!view.exists) {
     return view.suggestions.length > 0
       ? `This work item has no done contract yet. Call start-done-contract to create it from the ${count(view.suggestions.length, 'criterion', 'criteria')} found in its description and the project rules.`
-      : 'This work item has no done contract, and no acceptance criteria were found in its description. Ask a person to write the contract in the Proof of Done panel.';
+      : 'This work item has no done contract, and no acceptance criteria were found in its description. Ask a person to write the contract in the UntilProven panel.';
   }
   const summary = view.summary;
-  if (summary.total === 0) return 'The contract has no criteria yet. Ask a person to add them in the Proof of Done panel.';
+  if (summary.total === 0) return 'The contract has no criteria yet. Ask a person to add them in the UntilProven panel.';
   if (summary.state === 'proven') {
     return `${summary.total === 1 ? 'The one criterion is proven.' : `All ${summary.total} criteria are proven.`} The work item can be closed.`;
   }
@@ -609,8 +609,8 @@ export class AgentService {
     const waiting = open.some((criterion) => criterion.state === 'submitted');
     let next = 'Explain what blocks this work item, criterion by criterion. Then call write-repair-brief once, with what the coding agent has to fix.';
     if (waiting) next += ' Some evidence waits for a review. A brief does not decide it.';
-    if (!view.exists) next = 'This work item has no done contract, so nothing blocks it here. A person can create one in the Proof of Done panel.';
-    else if (view.summary.total === 0) next = 'The contract has no criteria yet. Ask a person to add them in the Proof of Done panel.';
+    if (!view.exists) next = 'This work item has no done contract, so nothing blocks it here. A person can create one in the UntilProven panel.';
+    else if (view.summary.total === 0) next = 'The contract has no criteria yet. Ask a person to add them in the UntilProven panel.';
     else if (blocking.length === 0) next = 'Every criterion is proven. Nothing blocks this work item, and there is nothing to repair.';
     return {
       workItem: toWorkItem(view.issue),
@@ -634,7 +634,7 @@ export class AgentService {
       repairBrief: brief,
       proof: toProof(view),
       gate: toGate(view),
-      next: 'Saved. The coding agent gets this brief with get-context-pack and get-done-contract, and the team sees it in the Proof of Done panel. It replaces the brief before it. Tell the person that it proves nothing: the verdicts stay with them.',
+      next: 'Saved. The coding agent gets this brief with get-context-pack and get-done-contract, and the team sees it in the UntilProven panel. It replaces the brief before it. Tell the person that it proves nothing: the verdicts stay with them.',
     };
   }
 

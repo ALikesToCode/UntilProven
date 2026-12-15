@@ -40,7 +40,7 @@ const asText = (value: unknown): string => (typeof value === 'string' ? value : 
 
 const ISSUE_KEY = /[A-Za-z][A-Za-z0-9_]*-\d+/;
 const NEEDS_ACCESS =
-  'Proof of Done cannot act as you yet. Open the Proof of Done panel on any work item in Jira, choose Allow access, and then call this tool again.';
+  'UntilProven cannot act as you yet. Open the UntilProven panel on any work item in Jira, choose Allow access, and then call this tool again.';
 
 /** The Atlassian account the call runs as. Forge sets it; a tool input cannot. */
 export function accountOf(context: unknown): string | null {
@@ -108,7 +108,7 @@ export async function runTool(agent: AgentService, name: ToolName, payload: unkn
     const input = object(payload);
     const accountId = accountOf(context);
     if (!accountId) {
-      throw new PodError('forbidden', 'This call does not say which Atlassian account it runs as, so Proof of Done cannot tell what it may see.');
+      throw new PodError('forbidden', 'This call does not say which Atlassian account it runs as, so UntilProven cannot tell what it may see.');
     }
     const caller: Caller = VERIFIER_TOOLS.includes(name)
       ? { accountId, via: 'verifier' }
@@ -121,10 +121,10 @@ export async function runTool(agent: AgentService, name: ToolName, payload: unkn
       result = { ok: false, code: 'needs_access', error: NEEDS_ACCESS };
     } else {
       // One line, and never the payload: it can hold a ticket's text.
-      console.error(`Proof of Done: tool ${name} failed. ${errorLine(error)}`);
-      result = { ok: false, code: 'internal', error: 'Proof of Done could not finish this call. Try it again.' };
+      console.error(`UntilProven: tool ${name} failed. ${errorLine(error)}`);
+      result = { ok: false, code: 'internal', error: 'UntilProven could not finish this call. Try it again.' };
     }
   }
-  console.log(`Proof of Done: tool ${name} ${result.ok ? 'ok' : result.code} in ${Date.now() - started} ms.`);
+  console.log(`UntilProven: tool ${name} ${result.ok ? 'ok' : result.code} in ${Date.now() - started} ms.`);
   return result;
 }

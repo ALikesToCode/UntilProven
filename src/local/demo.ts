@@ -5,7 +5,7 @@ import type { Criterion, Evidence, EvidenceChannel, EvidenceDetails, EvidenceKin
 /**
  * An agent says "done" five times, and the rules in src/core answer each time. It needs
  * no Jira site, no folder and no account: it calls the same functions the Jira app calls,
- * on a contract held in memory. `proof-of-done demo` and `npm run example` both print it.
+ * on a contract held in memory. `untilproven demo` and `npm run example` both print it.
  *
  * Returns whether the gate passed at the end, which it should.
  */

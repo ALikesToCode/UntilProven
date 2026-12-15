@@ -593,7 +593,7 @@ describe('the issue panel', () => {
     expect(page.text()).toContain('Command: npm test');
     // Someone alone on a site reads here how to get past the rule.
     expect(page.text()).toContain(
-      "You added this evidence, so someone else has to accept it. A project admin can turn that rule off for a team of one, in the project's Proof of Done settings.",
+      "You added this evidence, so someone else has to accept it. A project admin can turn that rule off for a team of one, in the project's UntilProven settings.",
     );
     expect(page.buttons()).not.toContain('Review');
 
@@ -846,7 +846,7 @@ describe('the issue panel', () => {
   it('says why it could not load', async () => {
     resetWorld().extension = { issue: { id: '10001' } };
     const page = await show(pages.panel);
-    expect(page.text()).toContain('Proof of Done could not load');
+    expect(page.text()).toContain('UntilProven could not load');
     expect(page.text()).toContain('Work item 10001 does not exist, or you do not have access to it.');
   });
 
@@ -859,7 +859,7 @@ describe('the issue panel', () => {
     expect(page.text()).toContain('Something went wrong on our side. Try again in a moment.');
     expect(page.text()).not.toContain('Jira is down');
     expect(logged).toHaveBeenCalledOnce();
-    expect(logged).toHaveBeenCalledWith('Proof of Done: getContract failed. Error: Jira is down');
+    expect(logged).toHaveBeenCalledWith('UntilProven: getContract failed. Error: Jira is down');
   });
 });
 
@@ -1095,7 +1095,7 @@ describe('the project page', () => {
   it('says why it could not load', async () => {
     resetWorld().extension = { project: { id: '999' } };
     const page = await show(pages.project);
-    expect(page.text()).toContain('Proof of Done could not load');
+    expect(page.text()).toContain('UntilProven could not load');
     expect(page.text()).toContain('This project does not exist, or you do not have access to it.');
   });
 });
@@ -1104,7 +1104,7 @@ describe('the project settings page', () => {
   it('shows the rules of proof and saves a change', async () => {
     const fresh = onProject();
     const page = await show(pages.settings);
-    expect(page.text()).toContain("The rules of proof for Mobile Dev. The meter and the work under contract are on the project's Proof of Done page.");
+    expect(page.text()).toContain("The rules of proof for Mobile Dev. The meter and the work under contract are on the project's UntilProven page.");
     expect(page.field('gate-mode').props['value']).toBe('warn');
 
     await page.tick('Evidence has to be accepted by someone other than the person who entered it', false);
@@ -1143,7 +1143,7 @@ describe('the project settings page', () => {
   it('says why it could not load', async () => {
     resetWorld();
     const page = await show(pages.settings);
-    expect(page.text()).toContain('Proof of Done could not load');
+    expect(page.text()).toContain('UntilProven could not load');
     expect(page.text()).toContain('This page only works inside a project.');
   });
 });

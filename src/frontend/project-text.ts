@@ -115,10 +115,10 @@ export function pipelineStatusLine(
  */
 export function pipelineSnippet(url: string): string {
   return [
-    '- name: Report to Proof of Done',
+    '- name: Report to UntilProven',
     '  if: always()',
     '  env:',
-    '    POD_KEY: ${{ secrets.PROOF_OF_DONE_KEY }}',
+    '    UNTILPROVEN_KEY: ${{ secrets.UNTILPROVEN_KEY }}',
     '    REF: ${{ github.head_ref || github.ref_name }}',
     '    SHA: ${{ github.event.pull_request.head.sha || github.sha }}',
     '    STATUS: ${{ job.status }}',
@@ -128,7 +128,7 @@ export function pipelineSnippet(url: string): string {
     '      --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \\',
     "      '{ref: $ref, commit: $commit, status: $status, repository: $repository, workflow: $workflow, run: $run, url: $url}' |",
     `    curl -sS -X POST "${url}" \\`,
-    '      -H "Authorization: Bearer $POD_KEY" -H "Content-Type: application/json" -d @-',
+    '      -H "Authorization: Bearer $UNTILPROVEN_KEY" -H "Content-Type: application/json" -d @-',
     '# For a test run, send "passed" and "failed" (two numbers) in place of "status".',
   ].join('\n');
 }

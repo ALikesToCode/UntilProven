@@ -3,7 +3,7 @@ import { migrate } from '../store/schema';
 /** Runs when the app is installed on a site: creates the tables. */
 export async function onInstalled(): Promise<void> {
   const applied = await migrate();
-  console.log(`Proof of Done: schema ready after install. Applied: ${applied.join(', ') || 'nothing new'}.`);
+  console.log(`UntilProven: schema ready after install. Applied: ${applied.join(', ') || 'nothing new'}.`);
 }
 
 /**
@@ -12,5 +12,5 @@ export async function onInstalled(): Promise<void> {
  */
 export async function maintenance(): Promise<void> {
   const applied = await migrate();
-  if (applied.length) console.log(`Proof of Done: applied ${applied.join(', ')}.`);
+  if (applied.length) console.log(`UntilProven: applied ${applied.join(', ')}.`);
 }

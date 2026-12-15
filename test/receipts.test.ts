@@ -65,9 +65,11 @@ describe('reading a receipt', () => {
     expect(typeof receipt === 'object' && receipt.details.text).toBeUndefined();
   });
 
-  it('reads the key from either header, whatever the case', () => {
+  it('reads the key from any accepted header, whatever the case', () => {
     expect(keyFromHeaders({ Authorization: ['Bearer abc'] })).toBe('abc');
+    expect(keyFromHeaders({ 'X-UntilProven-Key': ['newkey'], authorization: ['Bearer abc'] })).toBe('newkey');
     expect(keyFromHeaders({ 'x-proof-of-done-key': ['xyz'], authorization: ['Bearer abc'] })).toBe('xyz');
+    expect(keyFromHeaders({ 'x-proof-of-done-key': ['old'], 'x-untilproven-key': ['fresh'] })).toBe('fresh');
     expect(keyFromHeaders({})).toBeNull();
     expect(projectOfKey('not a key')).toBeNull();
   });

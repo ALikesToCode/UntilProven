@@ -1,6 +1,6 @@
 ---
 name: Problem report
-about: Something in Proof of Done does not work as the README says
+about: Something in UntilProven does not work as the README says
 labels: bug
 ---
 

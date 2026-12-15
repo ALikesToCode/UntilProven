@@ -33,7 +33,7 @@ export class GraphService {
       return await Promise.race([this.graph.linkedWork(issueId), late]);
     } catch (error) {
       // One line, and never the answer: it can name a team's pull requests.
-      console.warn(`Proof of Done: the Teamwork Graph could not be read. ${errorLine(error)}`);
+      console.warn(`UntilProven: the Teamwork Graph could not be read. ${errorLine(error)}`);
       return null;
     } finally {
       clearTimeout(timer);

@@ -142,7 +142,7 @@ export class LocalWorkGateway implements JiraGateway {
     const comments = this.store
       .comments(task.key)
       .sort((a, b) => b.at - a.at)
-      .map((comment) => ({ author: 'Proof of Done', at: new Date(comment.at).toISOString(), text: comment.paragraphs.join('\n') }));
+      .map((comment) => ({ author: 'UntilProven', at: new Date(comment.at).toISOString(), text: comment.paragraphs.join('\n') }));
     return {
       priority: null,
       labels: task.labels,

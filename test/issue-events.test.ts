@@ -47,7 +47,7 @@ describe('validateDone', () => {
   const REQUEST = { issue: { id: '10001', key: 'MOBL-1' }, user: { accountId: 'bob' } };
   const REFUSAL = {
     result: false,
-    errorMessage: 'Proof of Done: 2 of 2 criteria are not proven (2 with no evidence). Add or review evidence in the Proof of Done panel.',
+    errorMessage: 'UntilProven: 2 of 2 criteria are not proven (2 with no evidence). Add or review evidence in the UntilProven panel.',
   };
   let fresh: World;
 
@@ -68,7 +68,7 @@ describe('validateDone', () => {
     };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(await validateDone(REQUEST)).toEqual(REFUSAL);
-    expect(warn).toHaveBeenCalledWith('Proof of Done: could not record the refusal for MOBL-1. Error: The storage of this installation is full.');
+    expect(warn).toHaveBeenCalledWith('UntilProven: could not record the refusal for MOBL-1. Error: The storage of this installation is full.');
   });
 
   it('refuses the transition when the app cannot work out its answer', async () => {
@@ -79,9 +79,9 @@ describe('validateDone', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(await validateDone(REQUEST)).toEqual({
       result: false,
-      errorMessage: `Proof of Done: The app's storage did not answer, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`,
+      errorMessage: `UntilProven: The app's storage did not answer, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`,
     });
-    expect(logged).toHaveBeenCalledWith('Proof of Done: the validator could not read the contract of MOBL-1. Error: The database did not answer.');
+    expect(logged).toHaveBeenCalledWith('UntilProven: the validator could not read the contract of MOBL-1. Error: The database did not answer.');
   });
 
   it('refuses the transition when the check itself breaks', async () => {
@@ -89,7 +89,7 @@ describe('validateDone', () => {
     fresh.store.getBundle = async () => ({ contract: null }) as never;
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(await validateDone(REQUEST)).toEqual({ result: false, errorMessage: REFUSES_BROKEN });
-    expect(logged.mock.calls[0]![0]).toMatch(/^Proof of Done: the validator failed for MOBL-1 and refused the transition\. TypeError/);
+    expect(logged.mock.calls[0]![0]).toMatch(/^UntilProven: the validator failed for MOBL-1 and refused the transition\. TypeError/);
   });
 
   it('asks the store by the id in the request when Jira does not answer', async () => {
@@ -99,7 +99,7 @@ describe('validateDone', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const answer = await validateDone(REQUEST);
-    expect(answer.errorMessage).toBe(`Proof of Done: Jira did not answer the app, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`);
+    expect(answer.errorMessage).toBe(`UntilProven: Jira did not answer the app, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`);
     // The contract named the project, so the refusal is in the work item's history.
     expect(fresh.store.events.at(-1)).toMatchObject({ type: 'gate.blocked', issueId: '10001', projectId: '10000', data: { unchecked: true, why: 'jira' } });
   });

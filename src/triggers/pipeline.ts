@@ -31,10 +31,10 @@ export async function onPipelineReceipt(request: unknown): Promise<{ outputKey: 
     const body = typeof source['body'] === 'string' ? source['body'] : '';
     const result = await receipts.accept(keyFromHeaders(source['headers']), body);
     // The note can name work items, never the key and never the body.
-    console.log(`Proof of Done: pipeline receipt ${result.outcome}. ${result.note}`);
+    console.log(`UntilProven: pipeline receipt ${result.outcome}. ${result.note}`);
     return { outputKey: OUTPUT[result.outcome] };
   } catch (error) {
-    console.error(`Proof of Done: a pipeline receipt could not be stored. ${errorLine(error)}`);
+    console.error(`UntilProven: a pipeline receipt could not be stored. ${errorLine(error)}`);
     return { outputKey: OUTPUT.error };
   }
 }

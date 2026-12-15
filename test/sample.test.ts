@@ -44,7 +44,7 @@ describe('the sample data', () => {
     for (const item of SAMPLE_ITEMS) {
       const description = sampleDescription(item);
       expect(extractCriteria(description).map((c) => c.text)).toEqual(item.criteria.map((c) => c.text));
-      expect(adfText(description)).toContain('Sample data from Proof of Done.');
+      expect(adfText(description)).toContain('Sample data from UntilProven.');
       expect(item.summary.startsWith('Sample: ')).toBe(true);
     }
   });
@@ -205,7 +205,7 @@ describe('the sample data', () => {
     expect(issue.statusCategory).toBe('new');
     expect(step.existed).toBe(false);
     expect(store.eventTypes(issue.id)).not.toContain('issue.done');
-    expect(warn).toHaveBeenCalledWith(`Proof of Done: could not move sample work item ${issue.id}. Error: Jira returned 400 when moving the work item.`);
+    expect(warn).toHaveBeenCalledWith(`UntilProven: could not move sample work item ${issue.id}. Error: Jira returned 400 when moving the work item.`);
     expect((await contracts.view(issue.key, BOB)).summary.state).toBe('proven');
   });
 

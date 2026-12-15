@@ -104,16 +104,18 @@ export function projectOfKey(key: string): string | null {
   return KEY.exec(key.trim())?.[1] ?? null;
 }
 
-/** The key out of an `Authorization: Bearer` header or an `X-Proof-Of-Done-Key` header. Header names differ in case between callers. */
+/** The key out of an `Authorization: Bearer`, `X-UntilProven-Key`, or legacy `X-Proof-Of-Done-Key` header. Header names differ in case between callers. */
 export function keyFromHeaders(headers: unknown): string | null {
   if (!headers || typeof headers !== 'object') return null;
   let bearer: string | null = null;
+  let legacy: string | null = null;
   for (const [name, value] of Object.entries(headers as Record<string, unknown>)) {
     const first = Array.isArray(value) ? value[0] : value;
     if (typeof first !== 'string') continue;
     const lower = name.toLowerCase();
-    if (lower === 'x-proof-of-done-key') return first.trim();
+    if (lower === 'x-untilproven-key') return first.trim();
+    if (lower === 'x-proof-of-done-key') legacy = first.trim();
     if (lower === 'authorization' && /^bearer\s+/i.test(first)) bearer = first.replace(/^bearer\s+/i, '').trim();
   }
-  return bearer;
+  return legacy ?? bearer;
 }

@@ -1,6 +1,6 @@
 ---
 name: report-proof
-description: Report where the proof of a Jira work item or a whole project stands under Proof of Done. Use when someone asks what is still unproven, whether a work item can close, which work was closed without proof, or whether a project is climbing, busy or stalled.
+description: Report where the proof of a Jira work item or a whole project stands under UntilProven. Use when someone asks what is still unproven, whether a work item can close, which work was closed without proof, or whether a project is climbing, busy or stalled.
 allowed-tools: get-done-contract list-unproven-work
 ---
 
@@ -11,7 +11,7 @@ Every number and state in the report comes from a tool answer in this conversati
 ## One work item
 
 1. Call `get-done-contract` with the key in the request, or for the work item the person has open.
-2. When `hasContract` is false, say that the work item has no done contract and that a person can create one in the Proof of Done panel. Stop there.
+2. When `hasContract` is false, say that the work item has no done contract and that a person can create one in the UntilProven panel. Stop there.
 3. Report in this order.
    - How many criteria are proven, as `proof.proven` of `proof.total`, and whether the work item may close, from `gate.passes` and `gate.reason`.
    - Each criterion that is not `proven`, with its `state` in plain words. For `rejected` evidence give the verdict's `reason`. For `failed_checks` give the `problems`.

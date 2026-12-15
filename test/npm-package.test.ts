@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VERSION } from '../src/local/cli';
@@ -8,6 +8,17 @@ const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
 describe('the npm package', () => {
   const manifest = JSON.parse(read('npm/package.json'));
+
+  it('uses the unscoped untilproven name and repository links', () => {
+    expect(manifest.name).toBe('untilproven');
+    expect(manifest.homepage).toBe('https://github.com/ALikesToCode/UntilProven#readme');
+    expect(manifest.bugs).toBe('https://github.com/ALikesToCode/UntilProven/issues');
+    expect(manifest.repository).toEqual({
+      type: 'git',
+      url: 'git+https://github.com/ALikesToCode/UntilProven.git',
+      directory: 'npm',
+    });
+  });
 
   it('has the version the command line reports', () => {
     expect(manifest.version).toBe(VERSION);
@@ -19,7 +30,12 @@ describe('the npm package', () => {
   });
 
   it('points its command at the built command line', () => {
-    expect(manifest.bin).toEqual({ 'proof-of-done': 'dist/local/cli.js' });
+    expect(manifest.bin).toEqual({ untilproven: 'dist/local/cli.js' });
+  });
+
+  it('ships the renamed open skill and documents its path', () => {
+    expect(existsSync(join(root, 'skills/untilproven/SKILL.md'))).toBe(true);
+    expect(read('npm/README.md')).toContain('skills/untilproven/SKILL.md');
   });
 
   it('is the package the docs tell people to run', () => {

@@ -101,7 +101,7 @@ describe('the done gate on a status change', () => {
     await contracts.createContract('MOBL-1', ALICE, { withSuggestions: true });
     expect(await gate.onStatusChange(closeIssue())).toBe('bounced');
     expect(jira.issues.get('10001')).toMatchObject({ statusName: 'In Progress', statusCategory: 'indeterminate' });
-    expect(jira.comments[0]!.paragraphs[0]).toMatch(/^Proof of Done moved MOBL-1 back to In Progress\. 2 of 2 criteria are not proven/);
+    expect(jira.comments[0]!.paragraphs[0]).toMatch(/^UntilProven moved MOBL-1 back to In Progress\. 2 of 2 criteria are not proven/);
     expect(gateEvents()).toEqual(['gate.bounced']);
   });
 
@@ -123,7 +123,7 @@ describe('the done gate on a status change', () => {
     expect(jira.issues.get('10001')!.statusName).toBe('Done');
     expect(jira.comments).toHaveLength(1);
     expect(store.events.at(-1)).toMatchObject({ type: 'gate.warned', data: { couldNotMoveBack: true, commented: true } });
-    expect(warn).toHaveBeenCalledWith('Proof of Done: could not move MOBL-1 back. Error: Jira returned 400 when moving the work item.');
+    expect(warn).toHaveBeenCalledWith('UntilProven: could not move MOBL-1 back. Error: Jira returned 400 when moving the work item.');
   });
 
   it('still records an unproven close when Jira refuses the comment', async () => {
@@ -133,7 +133,7 @@ describe('the done gate on a status change', () => {
     expect(await gate.onStatusChange(closeIssue())).toBe('warned');
     expect(gateEvents()).toEqual(['issue.done', 'gate.warned']);
     expect(store.events.at(-1)).toMatchObject({ type: 'gate.warned', data: { commented: false } });
-    expect(warn).toHaveBeenCalledWith('Proof of Done: could not comment on MOBL-1. Error: Jira returned 403 when commenting.');
+    expect(warn).toHaveBeenCalledWith('UntilProven: could not comment on MOBL-1. Error: Jira returned 403 when commenting.');
   });
 
   it('does nothing about an unproven work item when the gate is off', async () => {
@@ -195,7 +195,7 @@ describe('the workflow validator', () => {
     const verdict = await gate.validate('MOBL-1', 'bob');
     expect(verdict.result).toBe(false);
     expect(verdict.errorMessage).toBe(
-      'Proof of Done: 2 of 2 criteria are not proven (2 with no evidence). Add or review evidence in the Proof of Done panel.',
+      'UntilProven: 2 of 2 criteria are not proven (2 with no evidence). Add or review evidence in the UntilProven panel.',
     );
     expect(store.events.at(-1)).toMatchObject({ type: 'gate.blocked', channel: 'jira', actorAccountId: 'bob' });
   });
@@ -208,10 +208,10 @@ describe('the workflow validator', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(await gate.validate('MOBL-1', 'bob')).toEqual({
       result: false,
-      errorMessage: 'Proof of Done: 2 of 2 criteria are not proven (2 with no evidence). Add or review evidence in the Proof of Done panel.',
+      errorMessage: 'UntilProven: 2 of 2 criteria are not proven (2 with no evidence). Add or review evidence in the UntilProven panel.',
     });
     expect(store.eventTypes('10001')).not.toContain('gate.blocked');
-    expect(warn).toHaveBeenCalledWith('Proof of Done: could not record the refusal for MOBL-1. Error: The storage of this installation is full.');
+    expect(warn).toHaveBeenCalledWith('UntilProven: could not record the refusal for MOBL-1. Error: The storage of this installation is full.');
   });
 
   it('lets a proven work item through', async () => {
@@ -261,14 +261,14 @@ describe('the validator when it cannot check', () => {
     storeFails('getBundle');
     expect(await gate.validate('MOBL-1', 'bob')).toEqual({
       result: false,
-      errorMessage: `Proof of Done: The app's storage did not answer, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`,
+      errorMessage: `UntilProven: The app's storage did not answer, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`,
     });
     expect(store.events.at(-1)).toMatchObject({
       type: 'gate.blocked',
       actorAccountId: 'bob',
       data: { unchecked: true, why: 'store', status: 'In Progress' },
     });
-    expect(warn).toHaveBeenCalledWith('Proof of Done: could not check MOBL-1 (store) and refused the transition.');
+    expect(warn).toHaveBeenCalledWith('UntilProven: could not check MOBL-1 (store) and refused the transition.');
   });
 
   it('lets it through in a project that chose so, and says so in the history and in the log', async () => {
@@ -281,7 +281,7 @@ describe('the validator when it cannot check', () => {
       actorAccountId: 'bob',
       data: { why: 'store', reason: "The app's storage did not answer, so it could not check MOBL-1." },
     });
-    expect(warn).toHaveBeenCalledWith('Proof of Done: could not check MOBL-1 (store) and let the transition through, as the project chose.');
+    expect(warn).toHaveBeenCalledWith('UntilProven: could not check MOBL-1 (store) and let the transition through, as the project chose.');
   });
 
   it('writes nothing to the work item from the validator, because Jira holds it while it asks', async () => {
@@ -310,7 +310,7 @@ describe('the validator when it cannot check', () => {
     storeFails('getSettings');
     expect(await gate.validate('MOBL-1', 'bob')).toEqual({
       result: false,
-      errorMessage: `Proof of Done: The app's storage did not answer, so it could not check MOBL-1. ${REFUSES_BLIND}`,
+      errorMessage: `UntilProven: The app's storage did not answer, so it could not check MOBL-1. ${REFUSES_BLIND}`,
     });
   });
 
@@ -330,7 +330,7 @@ describe('the validator when it cannot check', () => {
     jiraFails();
     expect(await gate.validate('MOBL-1', 'bob', '10001')).toEqual({
       result: false,
-      errorMessage: `Proof of Done: Jira did not answer the app, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`,
+      errorMessage: `UntilProven: Jira did not answer the app, so it could not check MOBL-1. ${REFUSES_BY_CHOICE}`,
     });
     await setMode('warn', { strictGate: false });
     expect(await gate.validate('MOBL-1', 'bob', '10001')).toEqual({ result: true });
@@ -341,7 +341,7 @@ describe('the validator when it cannot check', () => {
     jiraFails();
     await setMode('warn', { strictGate: false });
     expect((await gate.validate('MOBL-1', 'bob')).errorMessage).toBe(
-      `Proof of Done: Jira did not answer the app, so it could not check MOBL-1. ${REFUSES_BLIND}`,
+      `UntilProven: Jira did not answer the app, so it could not check MOBL-1. ${REFUSES_BLIND}`,
     );
   });
 
@@ -349,7 +349,7 @@ describe('the validator when it cannot check', () => {
     silence();
     expect(await gate.validate('NOPE-1', 'bob', '404')).toEqual({
       result: false,
-      errorMessage: `Proof of Done: The app may not read NOPE-1, so it could not check it. ${REFUSES_BLIND}`,
+      errorMessage: `UntilProven: The app may not read NOPE-1, so it could not check it. ${REFUSES_BLIND}`,
     });
   });
 

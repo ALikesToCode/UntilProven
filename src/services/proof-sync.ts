@@ -30,6 +30,6 @@ export async function saveProof(
   try {
     await jira.setProofProperty(issue.id, toProofProperty(summary, now));
   } catch (error) {
-    console.error(`Proof of Done: could not write the proof property of ${issue.key}. ${errorLine(error)}`);
+    console.error(`UntilProven: could not write the proof property of ${issue.key}. ${errorLine(error)}`);
   }
 }

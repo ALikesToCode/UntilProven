@@ -5,7 +5,7 @@
  */
 
 const REPLACEMENTS: Array<[RegExp, string]> = [
-  [/ in the Proof of Done panel/g, ' with the proof-of-done command'],
+  [/ in the UntilProven panel/g, ' with the untilproven command'],
   [/ by a person or the Proof Verifier/g, ' by a person'],
   [/A person or the Proof Verifier (accepts|has)/g, 'A person $1'],
 ];

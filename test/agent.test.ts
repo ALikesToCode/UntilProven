@@ -111,7 +111,7 @@ describe('reading a contract as an agent', () => {
     expect(byText('All tests pass')).toMatchObject({ needs: 'test_run' });
     expect(byText('All tests pass').next).toBe('Submit a test run with the numbers of passed and failed tests.');
     expect(byText('The product owner signed off').next).toBe(
-      'Only a person can prove this one. Ask a person to add their attestation in the Proof of Done panel.',
+      'Only a person can prove this one. Ask a person to add their attestation in the UntilProven panel.',
     );
   });
 });

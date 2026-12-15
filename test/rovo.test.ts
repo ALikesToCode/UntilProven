@@ -110,10 +110,10 @@ describe('the Rovo skills', () => {
 });
 
 describe('the open skill for coding agents', () => {
-  const skill = readSkill('skills/proof-of-done/SKILL.md');
+  const skill = readSkill('skills/untilproven/SKILL.md');
 
   it('follows the Agent Skills format', () => {
-    expectSkillFormat(skill, 'proof-of-done');
+    expectSkillFormat(skill, 'untilproven');
   });
 
   it('teaches every tool an outside agent has, and neither verdict tool', () => {

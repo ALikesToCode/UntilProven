@@ -116,8 +116,8 @@ export const SampleCard = ({ view, onChanged }: Props) => {
           header="No done contracts in this project yet"
           description={
             view.canAdmin
-              ? 'Open a work item, add the Proof of Done panel from its apps button, and create the contract. Or load five sample work items to see every state of the app at once.'
-              : 'Open a work item, add the Proof of Done panel from its apps button, and create the contract. A project admin can also load sample data here.'
+              ? 'Open a work item, add the UntilProven panel from its apps button, and create the contract. Or load five sample work items to see every state of the app at once.'
+              : 'Open a work item, add the UntilProven panel from its apps button, and create the contract. A project admin can also load sample data here.'
           }
           primaryAction={
             view.canAdmin ? (

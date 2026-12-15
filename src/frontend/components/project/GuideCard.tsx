@@ -124,7 +124,7 @@ export const GuideCard = ({ siteUrl, onChanged }: Props) => {
             <Text>
               The agent's word proved nothing, the pipeline's result turned it away, and proof of one commit did not carry over to the
               next. {guide.key ? `Open ${guide.key} to read each record and its history. ` : ''}For your own work: create the pipeline's key
-              under Settings, and add the "Proof of Done is complete" validator to your workflow so Jira refuses the transition itself.
+              under Settings, and add the "UntilProven is complete" validator to your workflow so Jira refuses the transition itself.
             </Text>
           </SectionMessage>
         )}

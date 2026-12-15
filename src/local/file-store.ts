@@ -80,14 +80,14 @@ export class FileStore implements ContractStore {
     try {
       parsed = JSON.parse(readFileSync(this.file, 'utf8'));
     } catch {
-      throw new StoreError(`${this.file} is not valid JSON. Restore it from version control or a backup. Proof of Done will not overwrite it.`);
+      throw new StoreError(`${this.file} is not valid JSON. Restore it from version control or a backup. UntilProven will not overwrite it.`);
     }
     const state = parsed as Partial<State> | null;
     if (!state || typeof state !== 'object' || typeof state.version !== 'number') {
-      throw new StoreError(`${this.file} is not a Proof of Done store.`);
+      throw new StoreError(`${this.file} is not an UntilProven store.`);
     }
     if (state.version > STATE_VERSION) {
-      throw new StoreError(`${this.file} was written by a newer version of Proof of Done (format ${state.version}). Update this copy.`);
+      throw new StoreError(`${this.file} was written by a newer version of UntilProven (format ${state.version}). Update this copy.`);
     }
     return { ...empty(), ...state, version: STATE_VERSION };
   }

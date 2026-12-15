@@ -48,7 +48,7 @@ export async function onIssueUpdated(event: unknown): Promise<void> {
   const change = toStatusChange(event);
   if (!change) return;
   const action = await gate.onStatusChange(change);
-  if (action !== 'ignored') console.log(`Proof of Done: status change on work item ${change.issueId}: ${action}.`);
+  if (action !== 'ignored') console.log(`UntilProven: status change on work item ${change.issueId}: ${action}.`);
 }
 
 /** The id of the work item a "deleted" event is about, or null when the event names none. */
@@ -61,7 +61,7 @@ export async function onIssueDeleted(event: unknown): Promise<void> {
   const issueId = deletedIssueId(event);
   if (!issueId) return;
   await store.purgeIssue(issueId);
-  console.log(`Proof of Done: work item ${issueId} was deleted, so its contract is gone too.`);
+  console.log(`UntilProven: work item ${issueId} was deleted, so its contract is gone too.`);
 }
 
 /**
@@ -80,7 +80,7 @@ export async function validateDone(request: unknown): Promise<ValidatorResult> {
   try {
     return await gate.validate(ref, text(object(payload['user'])['accountId']) || null, id);
   } catch (error) {
-    console.error(`Proof of Done: the validator failed for ${ref} and refused the transition. ${errorLine(error)}`);
+    console.error(`UntilProven: the validator failed for ${ref} and refused the transition. ${errorLine(error)}`);
     return { result: false, errorMessage: REFUSES_BROKEN };
   }
 }

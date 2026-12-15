@@ -1,4 +1,4 @@
-# Proof of Done: design of the first version
+# UntilProven: design of the first version
 
 Written 23 Nov 2026. This is the smallest version a judge can install and use. Anything not listed here waits until this works on a fresh site. The pages were checked in a browser on 24 Nov and 29 Nov 2026.
 
@@ -8,7 +8,7 @@ Teams assign Jira work to AI agents, and the agents mark it done without proof. 
 
 ## What a person does with it
 
-1. Opens any work item and adds the Proof of Done panel. An admin can turn it on for all work items from the panel menu.
+1. Opens any work item and adds the UntilProven panel. An admin can turn it on for all work items from the panel menu.
 2. The panel reads the acceptance criteria out of the description and offers them as a done contract. One click creates it. Criteria can be added, edited or removed by hand.
 3. Someone adds evidence against a criterion: a test run, a build, a pull request, a document, a person's attestation, or something else with a link or excerpt.
 4. The app runs mechanical checks on the evidence the moment it arrives. A test run with failures, a pull request link that is not a pull request, or a build with no result is turned away with the reason.
@@ -59,7 +59,7 @@ What this does not do: it does not fetch anything from a code host, and it does 
 A work item with a contract should not pass as Done while a criterion is unproven. The app holds that line in two ways, and the project decides how strict it is.
 
 - **After the fact.** The app listens for status changes into or out of a done status. Jira promises delivery within 3 minutes. On the development site it took about a second. In warn mode the app comments on the work item and says what is missing. In bounce mode it moves the work item back to the status it came from, and only there. If the workflow has no such transition, or Jira refuses it, the app falls back to the comment. Off does nothing.
-- **Before the fact.** An admin adds the "Proof of Done is complete" validator to a workflow transition. Jira then refuses that transition and shows what is missing. The validator blocks in warn and bounce mode and stands down when the gate is off.
+- **Before the fact.** An admin adds the "UntilProven is complete" validator to a workflow transition. Jira then refuses that transition and shows what is missing. The validator blocks in warn and bounce mode and stands down when the gate is off.
 
 A work item with no contract passes both, unless the project requires a contract.
 
@@ -117,7 +117,7 @@ Opened and closed counts come from JQL, so they work for the time before the app
 
 ## The project page
 
-Every project gets a Proof of Done page in the row of tabs under its name. Jira shows the tabs that fit and keeps the rest under More. The settings also sit under the project's own settings.
+Every project gets an UntilProven page in the row of tabs under its name. Jira shows the tabs that fit and keeps the rest under More. The settings also sit under the project's own settings.
 
 - **Work under contract.** Every work item with a contract, and what it needs next. Closed without proof comes first, then rejected evidence, then evidence waiting for a check, then criteria with no evidence. Work items the viewer may not see are counted and not listed.
 - **Settings.** What the gate does, whether evidence needs a second person, whether a work item with no contract fails the gate, and the project rules. A project rule is a criterion the project adds to every new contract, for all work item types or for some. Project admins and Jira admins can change the settings. Everyone else can read them.
@@ -161,7 +161,7 @@ The Proof Verifier explains those lines and writes a brief of 40 to 2,000 charac
 
 A brief changes no verdict, no criterion and no state. Only the Proof Verifier's tool writes one, and the MCP server does not offer that tool, so a coding agent cannot write its own. A newer brief replaces it. A person who can edit the work item can remove it. It is no longer shown once every criterion is proven. When the pipeline reports another commit, the brief stays and says that the pipeline has moved on. The text is written by a language model from ticket content, so the coding agent is told to treat it as advice.
 
-`skills/proof-of-done/SKILL.md` is the open skill for coding agents. It teaches the loop. Read the contract first, submit evidence for each criterion, and say "done" only when every criterion is proven. A gate that passes is not enough for that, because a gate that the project turned off also passes.
+`skills/untilproven/SKILL.md` is the open skill for coding agents. It teaches the loop. Read the contract first, submit evidence for each criterion, and say "done" only when every criterion is proven. A gate that passes is not enough for that, because a gate that the project turned off also passes.
 
 ## The Teamwork Graph check
 
