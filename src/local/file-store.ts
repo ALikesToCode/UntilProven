@@ -1,9 +1,9 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, rmdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../core/settings';
 import { Criterion, Evidence, ProjectSettings, ProofSummary, Verdict } from '../core/types';
 import { ContractBundle, ContractRow, ContractStore, ContractSummaryRow, EventCount, EventRow, PipelineKey, SampleMarker } from '../store/types';
-import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, unsafeDirMessage, writeStoreTempFile } from './path-guard';
+import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, replaceStoreFile, unsafeDirMessage } from './path-guard';
 
 /**
  * The store of the local adapter: one JSON file.
@@ -85,7 +85,8 @@ export class FileStore implements ContractStore {
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(this.file, 'utf8'));
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty();
       throw new StoreError(`${this.file} is not valid JSON. Restore it from version control or a backup. UntilProven will not overwrite it.`);
     }
     const state = parsed as Partial<State> | null;
@@ -112,11 +113,7 @@ export class FileStore implements ContractStore {
   }
 
   private write(state: State): void {
-    ensureSafeStoreDir(this.storeRoot, dirname(this.file));
-    assertSafeStoreFile(this.storeRoot, this.file);
-    const temp = `${this.file}.${process.pid}.tmp`;
-    writeStoreTempFile(this.storeRoot, temp, `${JSON.stringify(state, null, 1)}\n`, { mode: 0o600, fsync: true });
-    renameSync(temp, this.file);
+    replaceStoreFile(this.storeRoot, this.file, `${JSON.stringify(state, null, 1)}\n`, { mode: 0o600, fsync: true });
   }
 
   private lock(): void {
@@ -130,6 +127,7 @@ export class FileStore implements ContractStore {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
+      let retryImmediately = false;
       try {
         const stat = lstatSync(this.lockDir);
         if (!stat.isDirectory()) {
@@ -137,18 +135,19 @@ export class FileStore implements ContractStore {
         }
         if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
           rmdirSync(this.lockDir);
-          continue;
+          retryImmediately = true;
         }
       } catch (error) {
         if (error instanceof UnsafePathError) throw error;
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
           // The holder released it between the two calls. Try again at once.
-          continue;
+          retryImmediately = true;
         }
       }
       if (Date.now() > deadline) {
         throw new StoreError(`Another process holds ${this.lockDir}. If none is running, delete that folder and try again.`);
       }
+      if (retryImmediately) continue;
       pause(LOCK_STEP_MS);
     }
   }

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -11,7 +11,7 @@ import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { FileStore, STATE_VERSION, StoreError } from '../src/local/file-store';
 import { markdownToAdf } from '../src/local/markdown';
 import { PROTOCOL_VERSIONS, handleMessage, serve } from '../src/local/mcp-server';
-import { UnsafePathError, ensureSafeStoreDir } from '../src/local/path-guard';
+import { UnsafePathError, ensureSafeStoreDir, writeStoreTempFile } from '../src/local/path-guard';
 import { TaskFolder, formatTask, parseTask, projectIdOf } from '../src/local/tasks';
 import { AGENT_TOOL_DEFS } from '../src/local/tool-defs';
 import { localWording } from '../src/local/wording';
@@ -148,6 +148,16 @@ describe('task files', () => {
     };
     expect(folder.create('POD', { ...blank, summary: 'Two' }).key).toBe('POD-3');
     expect(folder.get('POD-2')!.summary).toBe('Taken by someone else');
+  });
+
+  it('refuses path-traversal keys in TaskFolder.create and TaskFolder.save', () => {
+    const folder = new TaskFolder(join(root, 'tasks'), root);
+    const blank = { summary: 'Escape', body: '', status: 'todo' as const, type: 'Task', assignee: null, parent: null, labels: [], created: 1, statusChanged: null };
+    expect(() => folder.create('../ESCAPED', blank)).toThrow(UnsafePathError);
+    expect(existsSync(join(root, 'ESCAPED-1.md'))).toBe(false);
+    expect(() => folder.create('sub/POD', blank)).toThrow(UnsafePathError);
+    expect(() => folder.save({ ...blank, key: '../ESCAPED-1', projectKey: 'POD' })).toThrow(UnsafePathError);
+    expect(existsSync(join(root, 'ESCAPED-1.md'))).toBe(false);
   });
 
   it('gives a project the same numeric id on every machine', () => {
@@ -808,6 +818,30 @@ describe('the command line', () => {
     symlinkSync(storeEvil, join(store, 'tasks'));
     expect(() => ensureSafeStoreDir(store, join(store, 'tasks'))).toThrow(UnsafePathError);
     expect(readdirSync(storeEvil)).toEqual([]);
+  });
+
+  itSymlink('writeStoreTempFile refuses a pre-planted symlink or hard link without modifying the outside target', () => {
+    const ws = join(dir, 'ws-temp-guard');
+    const store = join(ws, '.untilproven');
+    const outside = join(dir, 'outside-temp-target.txt');
+    const missing = join(dir, 'missing-temp-target.txt');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(outside, 'ORIGINAL');
+
+    const symTemp = join(store, 'state.json.sym.tmp');
+    symlinkSync(outside, symTemp);
+    expect(() => writeStoreTempFile(store, symTemp, 'OVERWRITTEN')).toThrow(UnsafePathError);
+    expect(readFileSync(outside, 'utf8')).toBe('ORIGINAL');
+
+    const danglingTemp = join(store, 'state.json.dangling.tmp');
+    symlinkSync(missing, danglingTemp);
+    expect(() => writeStoreTempFile(store, danglingTemp, 'OVERWRITTEN')).toThrow(UnsafePathError);
+    expect(existsSync(missing)).toBe(false);
+
+    const hardTemp = join(store, 'state.json.hard.tmp');
+    linkSync(outside, hardTemp);
+    expect(() => writeStoreTempFile(store, hardTemp, 'OVERWRITTEN')).toThrow();
+    expect(readFileSync(outside, 'utf8')).toBe('ORIGINAL');
   });
 
   it('does not let a regular file named .proof-of-done or .untilproven hide a parent workspace', async () => {

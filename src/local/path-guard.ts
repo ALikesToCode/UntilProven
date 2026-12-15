@@ -1,4 +1,5 @@
-import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, statSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
@@ -80,7 +81,8 @@ export function assertSafeStoreDir(storeRoot: string, targetDir: string, options
   if (rootStat.isDirectory()) {
     try {
       rootReal = realpathSync(resolvedRoot);
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { exists: false };
       throw new UnsafePathError(resolvedRoot, unsafeDirMessage(resolvedRoot));
     }
   } else if (rootStat.isSymbolicLink()) {
@@ -100,6 +102,7 @@ export function assertSafeStoreDir(storeRoot: string, targetDir: string, options
 
   const parts = rel.split(sep).filter(Boolean);
   let current = resolvedRoot;
+  let lastReal = rootReal;
   for (let i = 0; i < parts.length; i++) {
     current = join(current, parts[i]!);
     const isFinal = i === parts.length - 1;
@@ -114,12 +117,14 @@ export function assertSafeStoreDir(storeRoot: string, targetDir: string, options
       let currentReal: string;
       try {
         currentReal = realpathSync(current);
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { exists: false, rootReal };
         throw new UnsafePathError(current, unsafeDirMessage(current));
       }
       if (!isInsideOrEqual(rootReal, currentReal)) {
         throw new UnsafePathError(current, unsafeDirMessage(current));
       }
+      lastReal = currentReal;
       continue;
     }
     if (entryStat.isSymbolicLink()) {
@@ -144,21 +149,13 @@ export function assertSafeStoreDir(storeRoot: string, targetDir: string, options
       if (!targetStat.isDirectory()) {
         throw new UnsafePathError(current, unsafeDirMessage(current));
       }
+      lastReal = currentReal;
       continue;
     }
     throw new UnsafePathError(current, unsafeDirMessage(current));
   }
 
-  let finalReal: string;
-  try {
-    finalReal = realpathSync(resolvedTarget);
-  } catch {
-    throw new UnsafePathError(resolvedTarget, unsafeDirMessage(resolvedTarget));
-  }
-  if (!isInsideOrEqual(rootReal, finalReal)) {
-    throw new UnsafePathError(resolvedTarget, unsafeDirMessage(resolvedTarget));
-  }
-  return { exists: true, rootReal, realPath: finalReal };
+  return { exists: true, rootReal, realPath: lastReal };
 }
 
 /** Validates every existing component along `targetDir` inside `storeRoot`, then creates any missing suffix. */
@@ -214,7 +211,11 @@ export function assertSafeStoreFile(storeRoot: string, filePath: string): 'missi
   throw new UnsafePathError(filePath, unsafeFileMessage(filePath));
 }
 
-/** Writes a temporary file inside a verified store directory without following a symlink at `tempPath`. */
+/**
+ * Writes a new temporary file exclusively inside a verified store directory without
+ * following symlinks or truncating pre-existing entries (`O_CREAT | O_EXCL | O_NOFOLLOW`).
+ * Unlinks the temporary file if writing fails.
+ */
 export function writeStoreTempFile(
   storeRoot: string,
   tempPath: string,
@@ -234,7 +235,7 @@ export function writeStoreTempFile(
       throw new UnsafePathError(tempPath, unsafeFileMessage(tempPath));
     }
   }
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
   let handle: number;
   try {
     handle = openSync(resolvedTemp, flags, options.mode ?? 0o666);
@@ -245,10 +246,59 @@ export function writeStoreTempFile(
     }
     throw error;
   }
+  let wrote = false;
   try {
     writeSync(handle, content);
     if (options.fsync) fsyncSync(handle);
+    wrote = true;
   } finally {
     closeSync(handle);
+    if (!wrote) {
+      try {
+        unlinkSync(resolvedTemp);
+      } catch {
+        // Best-effort cleanup of the newly created temporary file.
+      }
+    }
+  }
+}
+
+/**
+ * Atomically replaces `targetPath` inside `storeRoot` using an exclusively-created
+ * sibling temporary file with a random suffix. Cleans up the temp file on failure.
+ */
+export function replaceStoreFile(
+  storeRoot: string,
+  targetPath: string,
+  content: string,
+  options: { mode?: number; fsync?: boolean } = {},
+): void {
+  const resolvedTarget = resolve(targetPath);
+  ensureSafeStoreDir(storeRoot, dirname(resolvedTarget));
+  assertSafeStoreFile(storeRoot, resolvedTarget);
+  let temp: string | null = null;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const candidate = `${resolvedTarget}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      writeStoreTempFile(storeRoot, candidate, content, options);
+      temp = candidate;
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
+    }
+  }
+  if (!temp) {
+    throw new Error(`Could not create a temporary file for ${targetPath}.`);
+  }
+  try {
+    renameSync(temp, resolvedTarget);
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Best-effort cleanup of the newly created temporary file.
+    }
+    throw error;
   }
 }

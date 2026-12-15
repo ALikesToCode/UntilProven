@@ -1,7 +1,7 @@
-import { readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, writeStoreTempFile } from './path-guard';
+import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, replaceStoreFile, unsafeFileMessage } from './path-guard';
 
 /**
  * Work items of the local adapter: one Markdown file per task.
@@ -148,7 +148,12 @@ export class TaskFolder {
       if (assertSafeStoreFile(this.storeRoot, this.path(actual)) !== 'file') return null;
     }
     const file = this.path(actual);
-    return parseTask(actual, readFileSync(file, 'utf8'), Math.floor(statSync(file).mtimeMs));
+    try {
+      return parseTask(actual, readFileSync(file, 'utf8'), Math.floor(statSync(file).mtimeMs));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
   }
 
   all(): Task[] {
@@ -158,12 +163,10 @@ export class TaskFolder {
   }
 
   save(task: Task): void {
-    ensureSafeStoreDir(this.storeRoot, this.dir);
-    const target = this.path(task.key);
-    assertSafeStoreFile(this.storeRoot, target);
-    const temp = `${target}.${process.pid}.tmp`;
-    writeStoreTempFile(this.storeRoot, temp, formatTask(task));
-    renameSync(temp, target);
+    if (!TASK_KEY.test(task.key)) {
+      throw new UnsafePathError(this.path(task.key), unsafeFileMessage(this.path(task.key)));
+    }
+    replaceStoreFile(this.storeRoot, this.path(task.key), formatTask(task));
   }
 
   /**
@@ -172,9 +175,16 @@ export class TaskFolder {
    * it does not exist, and the loser takes the next number.
    */
   create(projectKey: string, task: Omit<Task, 'key' | 'projectKey'>): Task {
+    if (!TASK_KEY.test(`${projectKey}-1`)) {
+      throw new UnsafePathError(this.path(`${projectKey}-1`), unsafeFileMessage(this.path(`${projectKey}-1`)));
+    }
     ensureSafeStoreDir(this.storeRoot, this.dir);
     for (let attempt = 0; attempt < 100; attempt++) {
-      const created: Task = { ...task, key: this.nextKey(projectKey), projectKey };
+      const key = this.nextKey(projectKey);
+      if (!TASK_KEY.test(key)) {
+        throw new UnsafePathError(this.path(key), unsafeFileMessage(this.path(key)));
+      }
+      const created: Task = { ...task, key, projectKey };
       try {
         writeFileSync(this.path(created.key), formatTask(created), { flag: 'wx' });
         return created;
