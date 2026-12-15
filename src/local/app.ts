@@ -1,11 +1,12 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AgentService } from '../services/agent';
 import { ContractService } from '../services/contracts';
 import { GateService } from '../services/gate';
 import { ProjectService } from '../services/project';
 import { FileStore, storeFile } from './file-store';
 import { LocalWorkGateway } from './local-gateway';
+import { isStrictlyInside } from './path-guard';
 import { TaskFolder } from './tasks';
 
 /** The folder that holds the task files and the store. */
@@ -70,9 +71,7 @@ function inspectEntry(dir: string, name: string): EntryState {
   } catch {
     return { kind: 'unsafe_symlink', path: candidate };
   }
-  const rel = relative(parentReal, targetReal);
-  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-  if (!inside) return { kind: 'unsafe_symlink', path: candidate };
+  if (!isStrictlyInside(parentReal, targetReal)) return { kind: 'unsafe_symlink', path: candidate };
   try {
     return statSync(targetReal).isDirectory() ? { kind: 'dir', path: candidate } : { kind: 'unsafe_symlink', path: candidate };
   } catch {
@@ -126,8 +125,8 @@ export function findRoot(from: string): string | null {
  * There is no Teamwork Graph here, so a pull request or a build gets no second source.
  */
 export function openLocal(root: string, now?: () => number): LocalApp {
-  const tasks = new TaskFolder(join(root, 'tasks'));
-  const store = new FileStore(storeFile(root));
+  const tasks = new TaskFolder(join(root, 'tasks'), root);
+  const store = new FileStore(storeFile(root), root);
   const work = new LocalWorkGateway(tasks, store, now);
   const contracts = new ContractService(store, work, now);
   const projects = new ProjectService(store, work, now);

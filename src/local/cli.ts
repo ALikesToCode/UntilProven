@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { mkdirSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PodError, errorLine } from '../core/errors';
@@ -10,6 +9,7 @@ import { HOME, LEGACY_HOME, LocalApp, inspectWorkspaceDir, locateRoot, openLocal
 import { StoreError } from './file-store';
 import { runDemo } from './demo';
 import { serve } from './mcp-server';
+import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, unsafeDirMessage } from './path-guard';
 import { STATUSES, STATUS_NAME, TASK_KEY, TaskStatus } from './tasks';
 import { localText } from './wording';
 
@@ -199,10 +199,6 @@ function personOnly(ctx: Context, what: string): void {
 
 function legacyFolderNote(path: string): string {
   return `UntilProven: using ${LEGACY_HOME} in ${dirname(path)}; you can rename it to ${HOME} when ready.`;
-}
-
-function unsafeSymlinkMessage(path: string): string {
-  return `Refusing ${path}: the folder must be a real directory inside the workspace.`;
 }
 
 function print(ctx: Context, value: unknown, lines: string[]): void {
@@ -490,12 +486,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (command === 'init') {
       const given = flag(args, 'dir');
       let root: string;
+      let isLegacy = false;
       if (given) {
         root = resolve(io.cwd, given);
       } else {
         const dir = resolve(io.cwd);
         const found = inspectWorkspaceDir(dir);
-        if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeSymlinkMessage(found.path));
+        if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeDirMessage(found.path));
         if (found.kind === 'conflict') {
           throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${found.dir}. Keep only one so they cannot disagree.`);
         }
@@ -504,12 +501,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
         }
         if (found.kind === 'legacy') {
           root = found.path;
-          io.err(legacyFolderNote(found.path));
+          isLegacy = true;
         } else {
           root = found.kind === 'current' ? found.path : join(dir, HOME);
         }
       }
-      mkdirSync(join(root, 'tasks'), { recursive: true });
+      ensureSafeStoreDir(root, join(root, 'tasks'));
+      if (isLegacy) io.err(legacyFolderNote(root));
       io.out(`Ready: ${root}`);
       io.out('Next: untilproven new "<summary>" -c "<criterion>" -c "<criterion>"');
       return EXIT.ok;
@@ -518,18 +516,21 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (!handler) throw new UsageError(`Unknown command ${command}. Run "untilproven help".`);
     const given = flag(args, 'dir');
     let root: string;
+    let isLegacy = false;
     if (given) {
       root = resolve(io.cwd, given);
     } else {
       const found = locateRoot(io.cwd);
       if (!found) throw new UsageError(`No ${HOME} folder here or above. Run "untilproven init" first.`);
-      if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeSymlinkMessage(found.path));
+      if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeDirMessage(found.path));
       if (found.kind === 'conflict') {
         throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${found.dir}. Keep only one so they cannot disagree.`);
       }
-      if (found.kind === 'legacy') io.err(legacyFolderNote(found.path));
+      isLegacy = found.kind === 'legacy';
       root = found.path;
     }
+    assertSafeStoreDir(root, join(root, 'tasks'));
+    if (isLegacy) io.err(legacyFolderNote(root));
     const who = (flag(args, 'as') ?? io.env['UNTILPROVEN_USER'] ?? io.env['POD_USER'] ?? userInfo().username).trim();
     if (!who) throw new UsageError('Say who you are with --as NAME or UNTILPROVEN_USER (or POD_USER).');
     for (const key of args.positional.slice(1)) {
@@ -538,7 +539,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const app = openLocal(root, io.now);
     return await handler({ app, args, io, person: { accountId: who, via: 'ui' }, json: has(args, 'json') });
   } catch (error) {
-    if (error instanceof UsageError) {
+    if (error instanceof UsageError || error instanceof UnsafePathError) {
       io.err(error.message);
     } else if (error instanceof PodError || error instanceof StoreError) {
       io.err(`UntilProven: ${localText(error.message)}`);

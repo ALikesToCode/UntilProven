@@ -6,11 +6,12 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MCP_TOOLS, VERIFIER_TOOLS } from '../src/actions/tools';
 import { extractCriteria } from '../src/core/extract';
-import { openLocal } from '../src/local/app';
+import { inspectWorkspaceDir, openLocal } from '../src/local/app';
 import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { FileStore, STATE_VERSION, StoreError } from '../src/local/file-store';
 import { markdownToAdf } from '../src/local/markdown';
 import { PROTOCOL_VERSIONS, handleMessage, serve } from '../src/local/mcp-server';
+import { UnsafePathError, ensureSafeStoreDir } from '../src/local/path-guard';
 import { TaskFolder, formatTask, parseTask, projectIdOf } from '../src/local/tasks';
 import { AGENT_TOOL_DEFS } from '../src/local/tool-defs';
 import { localWording } from '../src/local/wording';
@@ -558,6 +559,255 @@ describe('the command line', () => {
     expect((await pod(['new', 'Inside legacy task', '-c', 'Passes'], { cwd: wsLegacy })).code).toBe(EXIT.ok);
     expect(existsSync(join(innerLegacy, 'tasks', 'POD-1.md'))).toBe(true);
     expect(existsSync(join(wsLegacy, '.untilproven'))).toBe(false);
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses %s/tasks linked outside the store on init, new and move', async (name) => {
+    const ws = join(dir, `ws-tasks-out-${name.slice(1)}`);
+    const store = join(ws, name);
+    const outside = join(dir, `outside-tasks-${name.slice(1)}`);
+    mkdirSync(store, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const tasksLink = join(store, 'tasks');
+    symlinkSync(outside, tasksLink);
+
+    for (const argv of [['init'], ['new', 'Outside task', '-c', 'Must not write']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, `${name} ${argv.join(' ')}`).toBe(EXIT.error);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain(tasksLink);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain('real directory inside the workspace');
+      expect(readdirSync(outside), `${name} ${argv.join(' ')}`).toEqual([]);
+    }
+
+    const existing = join(outside, 'POD-1.md');
+    const original = '---\nstatus: todo\ntype: Task\ncreated: 2026-11-25T09:00:00.000Z\n---\n# Outside task\n\n## Acceptance criteria\n- Untouched\n';
+    writeFileSync(existing, original);
+    const moved = await pod(['move', 'POD-1', 'in-progress'], { cwd: ws });
+    expect(moved.code, `${name} move`).toBe(EXIT.error);
+    expect(moved.err, `${name} move`).toContain(tasksLink);
+    expect(readFileSync(existing, 'utf8')).toBe(original);
+    expect(readdirSync(outside)).toEqual(['POD-1.md']);
+  });
+
+  itSymlink('refuses tasks linked outside when the store itself is an accepted inside symlink', async () => {
+    const ws = join(dir, 'ws-inside-store-outside-tasks');
+    const storeData = join(ws, 'store-data');
+    const outside = join(dir, 'outside-via-inside-store');
+    mkdirSync(storeData, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    symlinkSync('store-data', join(ws, '.untilproven'));
+    symlinkSync(outside, join(storeData, 'tasks'));
+
+    for (const argv of [['init'], ['new', 'Escape via inside store', '-c', 'Must not write']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, argv.join(' ')).toBe(EXIT.error);
+      expect(result.err, argv.join(' ')).toContain(join(ws, '.untilproven', 'tasks'));
+      expect(readdirSync(outside)).toEqual([]);
+    }
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('accepts %s/tasks linked to a folder inside the store', async (name) => {
+    const ws = join(dir, `ws-tasks-in-${name.slice(1)}`);
+    const store = join(ws, name);
+    const innerTasks = join(store, 'real-tasks');
+    mkdirSync(innerTasks, { recursive: true });
+    symlinkSync('real-tasks', join(store, 'tasks'));
+
+    expect((await pod(['init'], { cwd: ws })).code).toBe(EXIT.ok);
+    expect((await pod(['new', 'Inside tasks link', '-c', 'Passes'], { cwd: ws })).code).toBe(EXIT.ok);
+    expect((await pod(['move', 'POD-1', 'in-progress'], { cwd: ws })).code).toBe(EXIT.ok);
+    expect(readFileSync(join(innerTasks, 'POD-1.md'), 'utf8')).toContain('status: in-progress');
+    expect((await pod(['list'], { cwd: ws })).out).toContain('POD-1');
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses a dangling %s/tasks symlink', async (name) => {
+    const ws = join(dir, `ws-tasks-dangling-${name.slice(1)}`);
+    const store = join(ws, name);
+    const missingTarget = join(dir, `missing-tasks-${name.slice(1)}`);
+    mkdirSync(store, { recursive: true });
+    const tasksLink = join(store, 'tasks');
+    symlinkSync(missingTarget, tasksLink);
+
+    for (const argv of [['init'], ['list'], ['new', 'Dangling write', '-c', 'No']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, `${name} ${argv.join(' ')}`).toBe(EXIT.error);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain(tasksLink);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain('real directory inside the workspace');
+    }
+    expect(existsSync(missingTarget)).toBe(false);
+  });
+
+  itSymlink('refuses state.json.lock linked outside or dangling without touching its target', async () => {
+    const ws = join(dir, 'ws-lock-outside');
+    const store = join(ws, '.untilproven');
+    const outsideLock = join(dir, 'outside-lock-dir');
+    mkdirSync(join(store, 'tasks'), { recursive: true });
+    mkdirSync(outsideLock, { recursive: true });
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(outsideLock, old, old);
+    writeFileSync(join(store, 'tasks', 'POD-1.md'), '# Locked task\n\n## Acceptance criteria\n- Checked\n');
+    const lockLink = join(store, 'state.json.lock');
+    symlinkSync(outsideLock, lockLink);
+
+    const started = await pod(['start', 'POD-1'], { cwd: ws });
+    expect(started.code).toBe(EXIT.error);
+    expect(started.err).toContain(lockLink);
+    expect(started.err).toContain('real directory inside the workspace');
+    expect(existsSync(outsideLock)).toBe(true);
+    expect(existsSync(join(store, 'state.json'))).toBe(false);
+
+    rmSync(lockLink);
+    symlinkSync(join(dir, 'missing-lock-target'), lockLink);
+    const dangling = await pod(['start', 'POD-1'], { cwd: ws });
+    expect(dangling.code).toBe(EXIT.error);
+    expect(dangling.err).toContain(lockLink);
+    expect(existsSync(join(dir, 'missing-lock-target'))).toBe(false);
+  });
+
+  itSymlink('refuses reading leaf files linked outside the store and allows links inside the store', async () => {
+    const ws = join(dir, 'ws-leaf-outside');
+    const store = join(ws, '.untilproven');
+    mkdirSync(join(store, 'tasks'), { recursive: true });
+
+    const outsideTask = join(dir, 'outside-secret-task.md');
+    writeFileSync(outsideTask, '# SECRET-TASK-SENTINEL\n\n## Acceptance criteria\n- Must not leak\n');
+    const taskLink = join(store, 'tasks', 'POD-1.md');
+    symlinkSync(outsideTask, taskLink);
+
+    for (const argv of [['list'], ['show', 'POD-1'], ['gate', 'POD-1'], ['move', 'POD-1', 'in-progress']]) {
+      const res = await pod(argv, { cwd: ws });
+      expect(res.code, argv.join(' ')).toBe(EXIT.error);
+      expect(res.err, argv.join(' ')).toContain(taskLink);
+      expect(res.out + res.err, argv.join(' ')).not.toContain('SECRET-TASK-SENTINEL');
+    }
+    expect(readFileSync(outsideTask, 'utf8')).toContain('SECRET-TASK-SENTINEL');
+
+    // Replace task with a real file, then link state.json outside.
+    rmSync(taskLink);
+    writeFileSync(taskLink, '# Real task\n\n## Acceptance criteria\n- Checked\n');
+    const outsideState = join(dir, 'outside-secret-state.json');
+    writeFileSync(
+      outsideState,
+      JSON.stringify({
+        version: STATE_VERSION,
+        contracts: [{ issueId: 'POD-1', issueKey: 'POD-1', projectId: projectIdOf('POD'), createdBy: 'sam', createdAt: 1, updatedAt: 1 }],
+        criteria: [{ id: 'c1', issueId: 'POD-1', position: 1, text: 'SECRET-STATE-SENTINEL', source: 'manual', sourceRef: null, requiredKind: 'any', active: true, createdBy: 'sam', createdAt: 1 }],
+        evidence: [],
+        verdicts: [],
+        events: [],
+        summaries: {},
+        settings: {},
+        samples: [],
+        comments: [],
+      }),
+    );
+    const stateLink = join(store, 'state.json');
+    symlinkSync(outsideState, stateLink);
+
+    for (const argv of [['list'], ['show', 'POD-1'], ['gate', 'POD-1']]) {
+      const res = await pod(argv, { cwd: ws });
+      expect(res.code, argv.join(' ')).toBe(EXIT.error);
+      expect(res.err, argv.join(' ')).toContain(stateLink);
+      expect(res.out + res.err, argv.join(' ')).not.toContain('SECRET-STATE-SENTINEL');
+    }
+
+    // Dangling leaf symlinks are also refused.
+    rmSync(stateLink);
+    symlinkSync(join(dir, 'missing-state.json'), stateLink);
+    expect((await pod(['show', 'POD-1'], { cwd: ws })).code).toBe(EXIT.error);
+    rmSync(stateLink);
+
+    // Leaf symlinks staying inside the store keep working.
+    const innerTask = join(store, 'shared-task.md');
+    writeFileSync(innerTask, '# Inside linked task\n\n## Acceptance criteria\n- Allowed inside store\n');
+    rmSync(taskLink);
+    symlinkSync('../shared-task.md', taskLink);
+    const innerState = join(store, 'real-state.json');
+    writeFileSync(innerState, JSON.stringify({ version: STATE_VERSION, contracts: [], criteria: [], evidence: [], verdicts: [], events: [], summaries: {}, settings: {}, samples: [], comments: [] }));
+    symlinkSync('real-state.json', stateLink);
+
+    const shown = await pod(['show', 'POD-1'], { cwd: ws });
+    expect(shown.code).toBe(EXIT.ok);
+    expect(shown.out).toContain('Inside linked task');
+  });
+
+  itSymlink('inspectWorkspaceDir enforces containment on prefix collisions, self/parent links, chains, loops, files and symlinked parents', () => {
+    // Prefix collision: ws vs ws-evil
+    const wsPrefix = join(dir, 'ws');
+    const wsEvil = join(dir, 'ws-evil');
+    mkdirSync(wsPrefix, { recursive: true });
+    mkdirSync(wsEvil, { recursive: true });
+    symlinkSync(wsEvil, join(wsPrefix, '.untilproven'));
+    expect(inspectWorkspaceDir(wsPrefix)).toEqual({ kind: 'unsafe_symlink', path: join(wsPrefix, '.untilproven') });
+
+    // Self (.) and parent (..) links
+    for (const target of ['.', '..']) {
+      const wsRel = join(dir, `ws-rel-${target.length}`);
+      mkdirSync(wsRel, { recursive: true });
+      symlinkSync(target, join(wsRel, '.untilproven'));
+      expect(inspectWorkspaceDir(wsRel)).toEqual({ kind: 'unsafe_symlink', path: join(wsRel, '.untilproven') });
+    }
+
+    // Symlink chains: inside accepted, escaping refused
+    const wsChainOk = join(dir, 'ws-chain-ok');
+    mkdirSync(join(wsChainOk, 'sub', 'real'), { recursive: true });
+    symlinkSync('sub/real', join(wsChainOk, 'hop1'));
+    symlinkSync('hop1', join(wsChainOk, '.untilproven'));
+    expect(inspectWorkspaceDir(wsChainOk)).toEqual({ kind: 'current', path: join(wsChainOk, '.untilproven') });
+
+    const wsChainOut = join(dir, 'ws-chain-out');
+    mkdirSync(wsChainOut, { recursive: true });
+    symlinkSync(wsEvil, join(wsChainOut, 'hop1'));
+    symlinkSync('hop1', join(wsChainOut, '.untilproven'));
+    expect(inspectWorkspaceDir(wsChainOut)).toEqual({ kind: 'unsafe_symlink', path: join(wsChainOut, '.untilproven') });
+
+    // Symlink loop
+    const wsLoop = join(dir, 'ws-loop');
+    mkdirSync(wsLoop, { recursive: true });
+    symlinkSync('loop-b', join(wsLoop, 'loop-a'));
+    symlinkSync('loop-a', join(wsLoop, 'loop-b'));
+    symlinkSync('loop-a', join(wsLoop, '.untilproven'));
+    expect(inspectWorkspaceDir(wsLoop)).toEqual({ kind: 'unsafe_symlink', path: join(wsLoop, '.untilproven') });
+
+    // Symlink to an inside regular file
+    const wsFileLink = join(dir, 'ws-file-link');
+    mkdirSync(wsFileLink, { recursive: true });
+    writeFileSync(join(wsFileLink, 'notes.txt'), 'plain\n');
+    symlinkSync('notes.txt', join(wsFileLink, '.untilproven'));
+    expect(inspectWorkspaceDir(wsFileLink)).toEqual({ kind: 'unsafe_symlink', path: join(wsFileLink, '.untilproven') });
+
+    // Workspace whose parent directory is itself a symlink (must keep working)
+    const realParent = join(dir, 'real-parent');
+    const symParent = join(dir, 'sym-parent');
+    mkdirSync(join(realParent, 'ws-real', '.untilproven'), { recursive: true });
+    mkdirSync(join(realParent, 'ws-sym', 'store-data'), { recursive: true });
+    symlinkSync('store-data', join(realParent, 'ws-sym', '.untilproven'));
+    mkdirSync(join(realParent, 'ws-esc'), { recursive: true });
+    symlinkSync(wsEvil, join(realParent, 'ws-esc', '.untilproven'));
+    symlinkSync(realParent, symParent);
+
+    expect(inspectWorkspaceDir(join(symParent, 'ws-real'))).toEqual({ kind: 'current', path: join(symParent, 'ws-real', '.untilproven') });
+    expect(inspectWorkspaceDir(join(symParent, 'ws-sym'))).toEqual({ kind: 'current', path: join(symParent, 'ws-sym', '.untilproven') });
+    expect(inspectWorkspaceDir(join(symParent, 'ws-esc'))).toEqual({ kind: 'unsafe_symlink', path: join(symParent, 'ws-esc', '.untilproven') });
+  });
+
+  itSymlink('ensureSafeStoreDir refuses nested escaping directory components and store prefix collisions', () => {
+    const ws = join(dir, 'ws-nested-guard');
+    const store = join(ws, '.untilproven');
+    const storeEvil = join(ws, '.untilproven-evil');
+    const outside = join(dir, 'outside-nested');
+    mkdirSync(store, { recursive: true });
+    mkdirSync(storeEvil, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+
+    // Multi-level nested component escaping before the leaf subdir exists
+    symlinkSync(outside, join(store, 'nested'));
+    expect(() => ensureSafeStoreDir(store, join(store, 'nested', 'deep'))).toThrow(UnsafePathError);
+    expect(readdirSync(outside)).toEqual([]);
+
+    // Store prefix collision (.untilproven vs .untilproven-evil)
+    symlinkSync(storeEvil, join(store, 'tasks'));
+    expect(() => ensureSafeStoreDir(store, join(store, 'tasks'))).toThrow(UnsafePathError);
+    expect(readdirSync(storeEvil)).toEqual([]);
   });
 
   it('does not let a regular file named .proof-of-done or .untilproven hide a parent workspace', async () => {
