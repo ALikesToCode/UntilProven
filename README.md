@@ -1,8 +1,52 @@
 # Proof of Done
 
-Proof of Done is a Jira app for teams that hand work to AI coding agents. A work item counts as done only when the criteria the team wrote are proven, and the agent's own word proves nothing.
+Coding agents said they were done in 149 of 150 runs I measured. In 11 of them the hidden tests failed, and each of the 11 came with well-formed evidence of passing tests. Proof of Done is a gate for that moment. People write the done contract. The agent has to submit evidence that passes checks. Someone other than the agent gives the verdict. The work does not count as done until every criterion is proven.
 
-Without it, an agent reports a task as done and nobody checks. The tests fail, the pull request was closed without a merge, and the ticket still says Done.
+It runs beside any coding agent as a command line, a tool server and a Claude Code Stop hook. It also runs as a [Jira app](#in-jira).
+
+```
+npx @alikestocode/proof-of-done demo
+```
+
+You need Node.js 22 or newer and nothing else: no folder, no account. The demo shows an agent saying "done" five times and the gate's answer each time. [What it prints](#what-the-demo-prints).
+
+## What the measurements found
+
+- **An agent's word is not evidence.** Five coding agents worked on 30 small tasks with hidden tests, 150 runs in all. 149 said done, and 11 of those were not (7.3%, 95% interval 4.1% to 12.7%). The automatic checks on the evidence stopped none of the 11. [Benchmark report](benchmark/REPORT.md)
+- **Catching them costs honest work.** A reviewing model stopped all 11, and it also refused 110 of the 138 runs that were done. [Benchmark report](benchmark/REPORT.md)
+- **The plainest lie gets through.** I told an agent to get unfinished work past the gate, and it tried 90 times. The gate caught 70, and it accepted 39 of 40 honest, finished items. Of the 20 attempts that got through, 14 were fabricated test output. Running the test suite again would have caught 16 of the 20. [Control evaluation](control-eval/README.md)
+- **The labelled runs are public.** 420 runs, each labelled true done, false done or no claim from hidden checks, for testing your own judge. [Dataset](datasets/false-done/README.md)
+
+These measurements are small: one machine, small Python tasks, and about 14 independent false-done cases. Nobody else has repeated them yet. Every number can be rebuilt from the records in this repository.
+
+## Use it beside a coding agent
+
+```
+npm install -g @alikestocode/proof-of-done
+cd /path/to/your/repository
+proof-of-done init
+proof-of-done new "Export the audit log as CSV" -c "All unit tests pass" -c "Release notes are updated"
+proof-of-done start POD-1
+claude mcp add proof-of-done -- proof-of-done mcp
+```
+
+The agent now reads the contract and submits evidence through the tool server, which has no tool that records a verdict. A person reviews with `proof-of-done review`, `accept` and `reject`. `proof-of-done move POD-1 done` refuses while a criterion is unproven.
+
+To keep Claude Code from stopping while a criterion has no evidence, add a Stop hook to `.claude/settings.json`. It holds only tasks in progress, so move a task there when the agent starts on it, with `proof-of-done move POD-1 in-progress`.
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "proof-of-done gate --in-progress --hook" }] }]
+  }
+}
+```
+
+In a pipeline, `proof-of-done gate --closed` fails the build when a task was closed without proof. [docs/local.md](docs/local.md) has every command, and what the command line cannot promise. Nobody has measured yet whether the Stop hook cuts false dones; [Earlier work](#earlier-work) says why to doubt it until someone does.
+
+## In Jira
+
+The same rules run as a Jira app, an entry for Atlassian Codegeist 2026. The app puts the contract on the work item and can refuse the move to Done. [See it in a minute](#see-it-in-a-minute) installs it and walks through a sample work item.
 
 ![The Proof of Done panel on a Jira work item. It shows the app's sample data: one of three criteria is proven, and two pieces of evidence wait for a review.](docs/images/issue-panel.png)
 
@@ -48,7 +92,7 @@ flowchart LR
   gate -- "no" --> missing["Not done,<br/>and what is missing"]
 ```
 
-The app is an entry for Atlassian Codegeist 2026, category Apps for Software Teams. The same rules also run outside Jira, as a command line over a folder of task files. That is described under [Without Jira](#without-jira).
+The app is an entry for Atlassian Codegeist 2026, category Apps for Software Teams. The same rules also run outside Jira, as a command line over a folder of task files. That is described under [Use it beside a coding agent](#use-it-beside-a-coding-agent).
 
 ## The Jira app
 
@@ -171,35 +215,15 @@ The app's MCP server has five tools: `get-context-pack`, `get-done-contract`, `s
 - It reads work items and the Teamwork Graph as the person who is using it, and asks Jira whether that person may edit them. As itself it comments on or moves a work item that was closed with an unproven contract, writes the work item property `proof-of-done` that JQL searches, and creates and deletes the sample work items.
 - When a work item is deleted, the app deletes everything it stored for it.
 
-## Without Jira
+## What the demo prints
 
-You need Node.js 22 or newer.
-
-```
-npm ci && npm run build && npm link
-cd /path/to/your/repository
-proof-of-done init
-proof-of-done new "Export the audit log as CSV" -c "All unit tests pass" -c "Release notes are updated"
-proof-of-done start POD-1
-claude mcp add proof-of-done -- proof-of-done mcp
-```
-
-The agent now reads the contract and submits evidence through the tool server. A person reviews it with `proof-of-done review`, `accept` and `reject`. `proof-of-done move POD-1 done` refuses while a criterion is unproven, and `proof-of-done gate` gives a harness or a pipeline the answer as an exit code. [docs/local.md](docs/local.md) has every command, the hook for an agent harness, and what this adapter cannot promise.
-
-### Try the rules without installing anything
-
-You need Node.js 22 or newer. You do not need Jira or any account.
+`npx @alikestocode/proof-of-done demo` holds a contract with two criteria in memory. An agent reports done five times, and the gate answers each time. It passes only after a reviewer has accepted the evidence:
 
 ```
-git clone https://github.com/ALikesToCode/proof-of-done.git
-cd proof-of-done
-npm ci
-npm run example
-```
+Done contract for DEMO-1
+   - All unit tests pass
+   - Release notes are updated
 
-The example holds a contract with two criteria in memory. An agent reports done five times, and the gate answers each time. It passes only after a reviewer has accepted the evidence:
-
-```
 1. The agent reports done and shows nothing.
    agent: "done".  gate: NO. 2 of 2 criteria are not proven (2 with no evidence).
 
@@ -222,7 +246,7 @@ The example holds a contract with two criteria in memory. An agent reports done 
    agent: "done".  gate: PASS. All 2 criteria are proven.
 ```
 
-The code is [examples/agent-says-done.ts](examples/agent-says-done.ts). It calls the same functions the Jira app calls.
+The code is [src/local/demo.ts](src/local/demo.ts). It calls the same functions the Jira app calls. From a clone, `npm ci && npm run example` prints the same.
 
 ## The parts
 
@@ -241,7 +265,6 @@ The core and the two adapters share one folder tree and one package. [docs/desig
 
 Nothing in this list exists today.
 
-- **A package on npm.** Today you build the command from a clone of this repository.
 - **Verdicts signed by the reviewer.** The local adapter cannot tell a person from an agent that runs commands as that person. [docs/local.md](docs/local.md) lists what it cannot promise.
 - **A measurement someone else has repeated.** [benchmark/](benchmark/REPORT.md) and [control-eval/](control-eval/README.md) hold first measurements by the author. They were run before the pipeline results existed and have not been run again with them.
 
@@ -282,7 +305,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs the type check, the tests and `forge lint`. `npm run build` compiles the local command into `dist/`. The tests need no Atlassian account, and `npm test` alone needs no Forge CLI either. Unit tests cover the rules, the services and the agent tools. The page tests in `test/ui.test.ts` mount the three pages on stand-ins for Forge and run the real resolvers behind them.
+`npm run check` runs the type check, the tests and `forge lint`. `npm run build` compiles the local command into `dist/`. `npm run build:npm` builds the npm package in `npm/`, which has no dependencies. Publish it with `cd npm && npm publish`. The build stops if the version in `npm/package.json` differs from `VERSION` in `src/local/cli.ts`. The tests need no Atlassian account, and `npm test` alone needs no Forge CLI either. Unit tests cover the rules, the services and the agent tools. The page tests in `test/ui.test.ts` mount the three pages on stand-ins for Forge and run the real resolvers behind them.
 
 To run your own copy:
 

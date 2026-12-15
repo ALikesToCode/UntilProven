@@ -8,6 +8,7 @@ import { Caller } from '../services/contracts';
 import { ContractView, CriterionView, EvidenceView } from '../services/view';
 import { HOME, LocalApp, findRoot, openLocal } from './app';
 import { StoreError } from './file-store';
+import { runDemo } from './demo';
 import { serve } from './mcp-server';
 import { STATUSES, STATUS_NAME, TASK_KEY, TaskStatus } from './tasks';
 import { localText } from './wording';
@@ -36,6 +37,10 @@ export interface Io {
 const USAGE = `Proof of Done ${VERSION}: a guard for work handed to AI agents.
 
 Usage: proof-of-done <command> [options]
+
+See it first
+  demo                              An agent says "done" five times and the gate answers.
+                                    Needs no folder and no account
 
 Set up and write work
   init                              Create the .proof-of-done folder here
@@ -470,6 +475,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return command || has(args, 'help') ? EXIT.ok : EXIT.error;
   }
   try {
+    if (command === 'demo') {
+      return runDemo(io.out) ? EXIT.ok : EXIT.notProven;
+    }
     if (command === 'init') {
       const root = resolve(io.cwd, flag(args, 'dir') ?? HOME);
       mkdirSync(join(root, 'tasks'), { recursive: true });

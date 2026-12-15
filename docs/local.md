@@ -13,6 +13,14 @@ It has three users.
 You need Node.js 22 or newer.
 
 ```
+npm install -g @alikestocode/proof-of-done
+```
+
+That puts the `proof-of-done` command on your path. The package has no dependencies. To try it without installing, put `npx @alikestocode/proof-of-done` in place of `proof-of-done`, for example `npx @alikestocode/proof-of-done demo`.
+
+To build it from a clone instead:
+
+```
 git clone https://github.com/ALikesToCode/proof-of-done.git
 cd proof-of-done
 npm ci
@@ -20,7 +28,7 @@ npm run build
 npm link
 ```
 
-`npm link` puts the `proof-of-done` command on your path. Without it, run `node /path/to/proof-of-done/dist/local/cli.js` in its place. The package is not on npm.
+Without `npm link`, run `node /path/to/proof-of-done/dist/local/cli.js` in its place.
 
 In the repository your agents work in:
 
