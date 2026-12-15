@@ -1,6 +1,6 @@
 ---
 name: explain-blockers
-description: Explain why a Jira work item cannot count as done under Proof of Done, from the records the app holds, and write a repair brief that tells the coding agent what to fix. Use when someone asks why a work item is blocked, why its evidence was turned away, what contradicts what, or asks for a repair brief.
+description: Explain why a Jira work item cannot count as done under UntilProven, from the records the app holds, and write a repair brief that tells the coding agent what to fix. Use when someone asks why a work item is blocked, why its evidence was turned away, what contradicts what, or asks for a repair brief.
 allowed-tools: list-proof-blockers write-repair-brief
 ---
 

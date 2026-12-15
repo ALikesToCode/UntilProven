@@ -47,7 +47,7 @@ function expose<T>(name: string, action: (request: Request, payload: Payload) =>
       if (error instanceof PodError) return { ok: false, error: { code: error.code, message: error.message } };
       // Platform errors carry the "allow access" prompt, so Forge has to see them.
       if (error instanceof Error && isForgePlatformError(error)) throw error;
-      console.error(`Proof of Done: ${name} failed. ${errorLine(error)}`);
+      console.error(`UntilProven: ${name} failed. ${errorLine(error)}`);
       return { ok: false, error: { code: 'internal', message: 'Something went wrong on our side. Try again in a moment.' } };
     }
   });
@@ -61,7 +61,7 @@ function define<T>(name: string, action: Action<T>): void {
     // The issue id comes from the page and could be altered by the browser. That is
     // fine: every read and write below goes to Jira as this user first.
     const issueId = String(request.context?.extension?.issue?.id ?? '');
-    if (!issueId) throw new PodError('invalid', 'Proof of Done only works on a work item.');
+    if (!issueId) throw new PodError('invalid', 'UntilProven only works on a work item.');
     return action(issueId, { accountId: accountOf(request), via: 'ui' }, payload);
   });
 }

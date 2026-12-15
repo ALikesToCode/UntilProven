@@ -12,7 +12,7 @@ async function cli(argv: string[]): Promise<{ code: number; out: string; err: st
   const io: Io = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    // No .proof-of-done folder exists at or above /, so a command that needs one would fail.
+    // No .untilproven folder exists at or above /, so a command that needs one would fail.
     cwd: '/',
     env: {},
     interactive: false,

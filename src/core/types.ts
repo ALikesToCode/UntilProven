@@ -1,5 +1,5 @@
 /**
- * Domain types for Proof of Done. Nothing in src/core imports Forge, so all of it
+ * Domain types for UntilProven. Nothing in src/core imports Forge, so all of it
  * runs under plain Node in the unit tests.
  *
  * Vocabulary:

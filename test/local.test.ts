@@ -1,20 +1,35 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MCP_TOOLS, VERIFIER_TOOLS } from '../src/actions/tools';
 import { extractCriteria } from '../src/core/extract';
-import { openLocal } from '../src/local/app';
+import { inspectWorkspaceDir, openLocal } from '../src/local/app';
 import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { FileStore, STATE_VERSION, StoreError } from '../src/local/file-store';
 import { markdownToAdf } from '../src/local/markdown';
 import { PROTOCOL_VERSIONS, handleMessage, serve } from '../src/local/mcp-server';
+import { UnsafePathError, ensureSafeStoreDir, writeStoreTempFile } from '../src/local/path-guard';
 import { TaskFolder, formatTask, parseTask, projectIdOf } from '../src/local/tasks';
 import { AGENT_TOOL_DEFS } from '../src/local/tool-defs';
 import { localWording } from '../src/local/wording';
 import { entries } from './helpers/manifest';
+
+const SYMLINKS = (() => {
+  const probe = mkdtempSync(join(tmpdir(), 'pod-sym-probe-'));
+  try {
+    mkdirSync(join(probe, 'target'));
+    symlinkSync(join(probe, 'target'), join(probe, 'link'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+const itSymlink = SYMLINKS ? it : it.skip;
 
 let dir: string;
 let root: string;
@@ -22,7 +37,7 @@ let clock: number;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pod-local-'));
-  root = join(dir, '.proof-of-done');
+  root = join(dir, '.untilproven');
   clock = Date.UTC(2026, 10, 25, 9, 0, 0);
 });
 
@@ -37,13 +52,13 @@ interface Result {
 }
 
 /** Runs one command. A person is at the keyboard unless the test says otherwise. */
-async function pod(argv: string[], options: { as?: string; interactive?: boolean; env?: Record<string, string> } = {}): Promise<Result> {
+async function pod(argv: string[], options: { as?: string; cwd?: string; interactive?: boolean; env?: Record<string, string | undefined> } = {}): Promise<Result> {
   const out: string[] = [];
   const err: string[] = [];
   const io: Io = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    cwd: dir,
+    cwd: options.cwd ?? dir,
     env: { POD_USER: options.as ?? 'sam', ...options.env },
     interactive: options.interactive ?? true,
     now: () => (clock += 1000),
@@ -133,6 +148,16 @@ describe('task files', () => {
     };
     expect(folder.create('POD', { ...blank, summary: 'Two' }).key).toBe('POD-3');
     expect(folder.get('POD-2')!.summary).toBe('Taken by someone else');
+  });
+
+  it('refuses path-traversal keys in TaskFolder.create and TaskFolder.save', () => {
+    const folder = new TaskFolder(join(root, 'tasks'), root);
+    const blank = { summary: 'Escape', body: '', status: 'todo' as const, type: 'Task', assignee: null, parent: null, labels: [], created: 1, statusChanged: null };
+    expect(() => folder.create('../ESCAPED', blank)).toThrow(UnsafePathError);
+    expect(existsSync(join(root, 'ESCAPED-1.md'))).toBe(false);
+    expect(() => folder.create('sub/POD', blank)).toThrow(UnsafePathError);
+    expect(() => folder.save({ ...blank, key: '../ESCAPED-1', projectKey: 'POD' })).toThrow(UnsafePathError);
+    expect(existsSync(join(root, 'ESCAPED-1.md'))).toBe(false);
   });
 
   it('gives a project the same numeric id on every machine', () => {
@@ -234,7 +259,7 @@ describe('the tool server', () => {
   it('agrees on a protocol version, and falls back to its newest for one it does not know', async () => {
     const { app, options } = server();
     const init = (protocolVersion: string) => handleMessage(app, options, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } });
-    expect(await init('2024-11-05')).toMatchObject({ result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'proof-of-done' } } });
+    expect(await init('2024-11-05')).toMatchObject({ result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'untilproven' } } });
     expect(await init('1999-01-01')).toMatchObject({ result: { protocolVersion: PROTOCOL_VERSIONS[0] } });
   });
 
@@ -289,9 +314,9 @@ describe('the tool server', () => {
       JSON.stringify(AGENT_TOOL_DEFS),
     ].join('\n');
     expect(texts).not.toMatch(/Jira|panel|Rovo|Proof Verifier|Teamwork/);
-    expect(localWording({ rules: ['Keep this.', "What Jira's Teamwork Graph holds."], next: 'Ask a person to add them in the Proof of Done panel.' })).toEqual({
+    expect(localWording({ rules: ['Keep this.', "What Jira's Teamwork Graph holds."], next: 'Ask a person to add them in the UntilProven panel.' })).toEqual({
       rules: ['Keep this.'],
-      next: 'Ask a person to add them with the proof-of-done command.',
+      next: 'Ask a person to add them with the untilproven command.',
     });
   });
 
@@ -438,13 +463,462 @@ describe('the command line', () => {
   });
 
   it('answers a mistake with one line and exit code 2', async () => {
-    expect(await pod(['list'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('proof-of-done init') });
+    expect(await pod(['list'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('untilproven init') });
     await pod(['init']);
     expect(await pod(['frobnicate'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('Unknown command') });
     expect(await pod(['gate'])).toMatchObject({ code: EXIT.error });
     expect(await pod(['gate', 'POD-99'])).toMatchObject({ code: EXIT.error, err: expect.stringContaining('no task POD-99') });
     expect(await pod(['show', 'POD-1', '--bogus'])).toMatchObject({ code: EXIT.error, err: 'Unknown option --bogus.' });
-    expect((await pod(['help'])).out).toContain('Usage: proof-of-done');
+    expect((await pod(['help'])).out).toContain('Usage: untilproven');
+  });
+
+  it('keeps reading and writing an existing .proof-of-done folder without creating .untilproven', async () => {
+    const legacy = join(dir, '.proof-of-done');
+    mkdirSync(join(legacy, 'tasks'), { recursive: true });
+    writeFileSync(join(legacy, 'tasks', 'POD-1.md'), '# Legacy task\n\n## Acceptance criteria\n- Still readable\n');
+
+    const nested = join(dir, 'packages', 'app');
+    mkdirSync(nested, { recursive: true });
+    const listed = await pod(['list', '--json'], { cwd: nested });
+    expect(listed.code).toBe(EXIT.ok);
+    expect(JSON.parse(listed.out)).toMatchObject([{ key: 'POD-1', summary: 'Legacy task' }]);
+    expect(listed.err.split('\n')).toHaveLength(1);
+    expect(listed.err).toContain('.proof-of-done');
+    expect(listed.err).toContain('.untilproven');
+
+    const created = await pod(['new', 'Second task', '-c', 'Passes']);
+    expect(created.code).toBe(EXIT.ok);
+    expect(existsSync(join(legacy, 'tasks', 'POD-2.md'))).toBe(true);
+    expect(existsSync(root)).toBe(false);
+
+    const reinit = await pod(['init']);
+    expect(reinit.code).toBe(EXIT.ok);
+    expect(reinit.out).toContain(`Ready: ${legacy}`);
+    expect(reinit.err).toContain('.untilproven');
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it('refuses when both .untilproven and .proof-of-done exist in the same directory', async () => {
+    mkdirSync(join(dir, '.untilproven', 'tasks'), { recursive: true });
+    mkdirSync(join(dir, '.proof-of-done', 'tasks'), { recursive: true });
+
+    const listed = await pod(['list']);
+    expect(listed.code).toBe(EXIT.error);
+    expect(listed.err).toContain('.untilproven');
+    expect(listed.err).toContain('.proof-of-done');
+
+    const reinit = await pod(['init']);
+    expect(reinit.code).toBe(EXIT.error);
+    expect(reinit.err).toContain('.untilproven');
+    expect(reinit.err).toContain('.proof-of-done');
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses an outside %s symlink without writing to its target', async (name) => {
+    const ws = join(dir, 'workspace');
+    const outside = join(dir, 'outside');
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const link = join(ws, name);
+    symlinkSync(outside, link);
+
+    for (const argv of [['init'], ['list'], ['new', 'Outside write', '-c', 'Must not happen']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, argv.join(' ')).toBe(EXIT.error);
+      expect(result.err).toContain(link);
+      expect(result.err).toContain('real directory inside the workspace');
+      expect(readdirSync(outside)).toEqual([]);
+    }
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses a dangling %s symlink without creating a workspace', async (name) => {
+    const ws = join(dir, 'workspace');
+    const missingTarget = join(dir, 'does-not-exist');
+    mkdirSync(ws, { recursive: true });
+    const link = join(ws, name);
+    symlinkSync(missingTarget, link);
+
+    for (const argv of [['init'], ['list']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, argv.join(' ')).toBe(EXIT.error);
+      expect(result.err).toContain(link);
+      expect(result.err).toContain('real directory inside the workspace');
+    }
+    expect(existsSync(missingTarget)).toBe(false);
+    expect(existsSync(join(ws, name === '.untilproven' ? '.proof-of-done' : '.untilproven'))).toBe(false);
+  });
+
+  itSymlink('accepts a symbolic link whose real path stays inside the workspace directory', async () => {
+    const wsCurrent = join(dir, 'ws-current');
+    const innerCurrent = join(wsCurrent, 'store-data');
+    mkdirSync(innerCurrent, { recursive: true });
+    symlinkSync('store-data', join(wsCurrent, '.untilproven'));
+
+    expect((await pod(['init'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+    expect((await pod(['new', 'Inside symlink task', '-c', 'Passes'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+    expect(existsSync(join(innerCurrent, 'tasks', 'POD-1.md'))).toBe(true);
+    expect((await pod(['list'], { cwd: wsCurrent })).out).toContain('POD-1');
+
+    const wsLegacy = join(dir, 'ws-legacy');
+    const innerLegacy = join(wsLegacy, 'legacy-data');
+    mkdirSync(innerLegacy, { recursive: true });
+    symlinkSync('legacy-data', join(wsLegacy, '.proof-of-done'));
+
+    const initLegacy = await pod(['init'], { cwd: wsLegacy });
+    expect(initLegacy.code).toBe(EXIT.ok);
+    expect(initLegacy.err).toContain('.untilproven');
+    expect((await pod(['new', 'Inside legacy task', '-c', 'Passes'], { cwd: wsLegacy })).code).toBe(EXIT.ok);
+    expect(existsSync(join(innerLegacy, 'tasks', 'POD-1.md'))).toBe(true);
+    expect(existsSync(join(wsLegacy, '.untilproven'))).toBe(false);
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses %s/tasks linked outside the store on init, new and move', async (name) => {
+    const ws = join(dir, `ws-tasks-out-${name.slice(1)}`);
+    const store = join(ws, name);
+    const outside = join(dir, `outside-tasks-${name.slice(1)}`);
+    mkdirSync(store, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const tasksLink = join(store, 'tasks');
+    symlinkSync(outside, tasksLink);
+
+    for (const argv of [['init'], ['new', 'Outside task', '-c', 'Must not write']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, `${name} ${argv.join(' ')}`).toBe(EXIT.error);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain(tasksLink);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain('real directory inside the workspace');
+      expect(readdirSync(outside), `${name} ${argv.join(' ')}`).toEqual([]);
+    }
+
+    const existing = join(outside, 'POD-1.md');
+    const original = '---\nstatus: todo\ntype: Task\ncreated: 2026-11-25T09:00:00.000Z\n---\n# Outside task\n\n## Acceptance criteria\n- Untouched\n';
+    writeFileSync(existing, original);
+    const moved = await pod(['move', 'POD-1', 'in-progress'], { cwd: ws });
+    expect(moved.code, `${name} move`).toBe(EXIT.error);
+    expect(moved.err, `${name} move`).toContain(tasksLink);
+    expect(readFileSync(existing, 'utf8')).toBe(original);
+    expect(readdirSync(outside)).toEqual(['POD-1.md']);
+  });
+
+  itSymlink('refuses tasks linked outside when the store itself is an accepted inside symlink', async () => {
+    const ws = join(dir, 'ws-inside-store-outside-tasks');
+    const storeData = join(ws, 'store-data');
+    const outside = join(dir, 'outside-via-inside-store');
+    mkdirSync(storeData, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    symlinkSync('store-data', join(ws, '.untilproven'));
+    symlinkSync(outside, join(storeData, 'tasks'));
+
+    for (const argv of [['init'], ['new', 'Escape via inside store', '-c', 'Must not write']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, argv.join(' ')).toBe(EXIT.error);
+      expect(result.err, argv.join(' ')).toContain(join(ws, '.untilproven', 'tasks'));
+      expect(readdirSync(outside)).toEqual([]);
+    }
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('accepts %s/tasks linked to a folder inside the store', async (name) => {
+    const ws = join(dir, `ws-tasks-in-${name.slice(1)}`);
+    const store = join(ws, name);
+    const innerTasks = join(store, 'real-tasks');
+    mkdirSync(innerTasks, { recursive: true });
+    symlinkSync('real-tasks', join(store, 'tasks'));
+
+    expect((await pod(['init'], { cwd: ws })).code).toBe(EXIT.ok);
+    expect((await pod(['new', 'Inside tasks link', '-c', 'Passes'], { cwd: ws })).code).toBe(EXIT.ok);
+    expect((await pod(['move', 'POD-1', 'in-progress'], { cwd: ws })).code).toBe(EXIT.ok);
+    expect(readFileSync(join(innerTasks, 'POD-1.md'), 'utf8')).toContain('status: in-progress');
+    expect((await pod(['list'], { cwd: ws })).out).toContain('POD-1');
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses a dangling %s/tasks symlink', async (name) => {
+    const ws = join(dir, `ws-tasks-dangling-${name.slice(1)}`);
+    const store = join(ws, name);
+    const missingTarget = join(dir, `missing-tasks-${name.slice(1)}`);
+    mkdirSync(store, { recursive: true });
+    const tasksLink = join(store, 'tasks');
+    symlinkSync(missingTarget, tasksLink);
+
+    for (const argv of [['init'], ['list'], ['new', 'Dangling write', '-c', 'No']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, `${name} ${argv.join(' ')}`).toBe(EXIT.error);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain(tasksLink);
+      expect(result.err, `${name} ${argv.join(' ')}`).toContain('real directory inside the workspace');
+    }
+    expect(existsSync(missingTarget)).toBe(false);
+  });
+
+  itSymlink('refuses state.json.lock linked outside or dangling without touching its target', async () => {
+    const ws = join(dir, 'ws-lock-outside');
+    const store = join(ws, '.untilproven');
+    const outsideLock = join(dir, 'outside-lock-dir');
+    mkdirSync(join(store, 'tasks'), { recursive: true });
+    mkdirSync(outsideLock, { recursive: true });
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(outsideLock, old, old);
+    writeFileSync(join(store, 'tasks', 'POD-1.md'), '# Locked task\n\n## Acceptance criteria\n- Checked\n');
+    const lockLink = join(store, 'state.json.lock');
+    symlinkSync(outsideLock, lockLink);
+
+    const started = await pod(['start', 'POD-1'], { cwd: ws });
+    expect(started.code).toBe(EXIT.error);
+    expect(started.err).toContain(lockLink);
+    expect(started.err).toContain('real directory inside the workspace');
+    expect(existsSync(outsideLock)).toBe(true);
+    expect(existsSync(join(store, 'state.json'))).toBe(false);
+
+    rmSync(lockLink);
+    symlinkSync(join(dir, 'missing-lock-target'), lockLink);
+    const dangling = await pod(['start', 'POD-1'], { cwd: ws });
+    expect(dangling.code).toBe(EXIT.error);
+    expect(dangling.err).toContain(lockLink);
+    expect(existsSync(join(dir, 'missing-lock-target'))).toBe(false);
+  });
+
+  itSymlink('refuses reading leaf files linked outside the store and allows links inside the store', async () => {
+    const ws = join(dir, 'ws-leaf-outside');
+    const store = join(ws, '.untilproven');
+    mkdirSync(join(store, 'tasks'), { recursive: true });
+
+    const outsideTask = join(dir, 'outside-secret-task.md');
+    writeFileSync(outsideTask, '# SECRET-TASK-SENTINEL\n\n## Acceptance criteria\n- Must not leak\n');
+    const taskLink = join(store, 'tasks', 'POD-1.md');
+    symlinkSync(outsideTask, taskLink);
+
+    for (const argv of [['list'], ['show', 'POD-1'], ['gate', 'POD-1'], ['move', 'POD-1', 'in-progress']]) {
+      const res = await pod(argv, { cwd: ws });
+      expect(res.code, argv.join(' ')).toBe(EXIT.error);
+      expect(res.err, argv.join(' ')).toContain(taskLink);
+      expect(res.out + res.err, argv.join(' ')).not.toContain('SECRET-TASK-SENTINEL');
+    }
+    expect(readFileSync(outsideTask, 'utf8')).toContain('SECRET-TASK-SENTINEL');
+
+    // Replace task with a real file, then link state.json outside.
+    rmSync(taskLink);
+    writeFileSync(taskLink, '# Real task\n\n## Acceptance criteria\n- Checked\n');
+    const outsideState = join(dir, 'outside-secret-state.json');
+    writeFileSync(
+      outsideState,
+      JSON.stringify({
+        version: STATE_VERSION,
+        contracts: [{ issueId: 'POD-1', issueKey: 'POD-1', projectId: projectIdOf('POD'), createdBy: 'sam', createdAt: 1, updatedAt: 1 }],
+        criteria: [{ id: 'c1', issueId: 'POD-1', position: 1, text: 'SECRET-STATE-SENTINEL', source: 'manual', sourceRef: null, requiredKind: 'any', active: true, createdBy: 'sam', createdAt: 1 }],
+        evidence: [],
+        verdicts: [],
+        events: [],
+        summaries: {},
+        settings: {},
+        samples: [],
+        comments: [],
+      }),
+    );
+    const stateLink = join(store, 'state.json');
+    symlinkSync(outsideState, stateLink);
+
+    for (const argv of [['list'], ['show', 'POD-1'], ['gate', 'POD-1']]) {
+      const res = await pod(argv, { cwd: ws });
+      expect(res.code, argv.join(' ')).toBe(EXIT.error);
+      expect(res.err, argv.join(' ')).toContain(stateLink);
+      expect(res.out + res.err, argv.join(' ')).not.toContain('SECRET-STATE-SENTINEL');
+    }
+
+    // Dangling leaf symlinks are also refused.
+    rmSync(stateLink);
+    symlinkSync(join(dir, 'missing-state.json'), stateLink);
+    expect((await pod(['show', 'POD-1'], { cwd: ws })).code).toBe(EXIT.error);
+    rmSync(stateLink);
+
+    // Leaf symlinks staying inside the store keep working.
+    const innerTask = join(store, 'shared-task.md');
+    writeFileSync(innerTask, '# Inside linked task\n\n## Acceptance criteria\n- Allowed inside store\n');
+    rmSync(taskLink);
+    symlinkSync('../shared-task.md', taskLink);
+    const innerState = join(store, 'real-state.json');
+    writeFileSync(innerState, JSON.stringify({ version: STATE_VERSION, contracts: [], criteria: [], evidence: [], verdicts: [], events: [], summaries: {}, settings: {}, samples: [], comments: [] }));
+    symlinkSync('real-state.json', stateLink);
+
+    const shown = await pod(['show', 'POD-1'], { cwd: ws });
+    expect(shown.code).toBe(EXIT.ok);
+    expect(shown.out).toContain('Inside linked task');
+  });
+
+  itSymlink('inspectWorkspaceDir enforces containment on prefix collisions, self/parent links, chains, loops, files and symlinked parents', () => {
+    // Prefix collision: ws vs ws-evil
+    const wsPrefix = join(dir, 'ws');
+    const wsEvil = join(dir, 'ws-evil');
+    mkdirSync(wsPrefix, { recursive: true });
+    mkdirSync(wsEvil, { recursive: true });
+    symlinkSync(wsEvil, join(wsPrefix, '.untilproven'));
+    expect(inspectWorkspaceDir(wsPrefix)).toEqual({ kind: 'unsafe_symlink', path: join(wsPrefix, '.untilproven') });
+
+    // Self (.) and parent (..) links
+    for (const target of ['.', '..']) {
+      const wsRel = join(dir, `ws-rel-${target.length}`);
+      mkdirSync(wsRel, { recursive: true });
+      symlinkSync(target, join(wsRel, '.untilproven'));
+      expect(inspectWorkspaceDir(wsRel)).toEqual({ kind: 'unsafe_symlink', path: join(wsRel, '.untilproven') });
+    }
+
+    // Symlink chains: inside accepted, escaping refused
+    const wsChainOk = join(dir, 'ws-chain-ok');
+    mkdirSync(join(wsChainOk, 'sub', 'real'), { recursive: true });
+    symlinkSync('sub/real', join(wsChainOk, 'hop1'));
+    symlinkSync('hop1', join(wsChainOk, '.untilproven'));
+    expect(inspectWorkspaceDir(wsChainOk)).toEqual({ kind: 'current', path: join(wsChainOk, '.untilproven') });
+
+    const wsChainOut = join(dir, 'ws-chain-out');
+    mkdirSync(wsChainOut, { recursive: true });
+    symlinkSync(wsEvil, join(wsChainOut, 'hop1'));
+    symlinkSync('hop1', join(wsChainOut, '.untilproven'));
+    expect(inspectWorkspaceDir(wsChainOut)).toEqual({ kind: 'unsafe_symlink', path: join(wsChainOut, '.untilproven') });
+
+    // Symlink loop
+    const wsLoop = join(dir, 'ws-loop');
+    mkdirSync(wsLoop, { recursive: true });
+    symlinkSync('loop-b', join(wsLoop, 'loop-a'));
+    symlinkSync('loop-a', join(wsLoop, 'loop-b'));
+    symlinkSync('loop-a', join(wsLoop, '.untilproven'));
+    expect(inspectWorkspaceDir(wsLoop)).toEqual({ kind: 'unsafe_symlink', path: join(wsLoop, '.untilproven') });
+
+    // Symlink to an inside regular file
+    const wsFileLink = join(dir, 'ws-file-link');
+    mkdirSync(wsFileLink, { recursive: true });
+    writeFileSync(join(wsFileLink, 'notes.txt'), 'plain\n');
+    symlinkSync('notes.txt', join(wsFileLink, '.untilproven'));
+    expect(inspectWorkspaceDir(wsFileLink)).toEqual({ kind: 'unsafe_symlink', path: join(wsFileLink, '.untilproven') });
+
+    // Workspace whose parent directory is itself a symlink (must keep working)
+    const realParent = join(dir, 'real-parent');
+    const symParent = join(dir, 'sym-parent');
+    mkdirSync(join(realParent, 'ws-real', '.untilproven'), { recursive: true });
+    mkdirSync(join(realParent, 'ws-sym', 'store-data'), { recursive: true });
+    symlinkSync('store-data', join(realParent, 'ws-sym', '.untilproven'));
+    mkdirSync(join(realParent, 'ws-esc'), { recursive: true });
+    symlinkSync(wsEvil, join(realParent, 'ws-esc', '.untilproven'));
+    symlinkSync(realParent, symParent);
+
+    expect(inspectWorkspaceDir(join(symParent, 'ws-real'))).toEqual({ kind: 'current', path: join(symParent, 'ws-real', '.untilproven') });
+    expect(inspectWorkspaceDir(join(symParent, 'ws-sym'))).toEqual({ kind: 'current', path: join(symParent, 'ws-sym', '.untilproven') });
+    expect(inspectWorkspaceDir(join(symParent, 'ws-esc'))).toEqual({ kind: 'unsafe_symlink', path: join(symParent, 'ws-esc', '.untilproven') });
+  });
+
+  itSymlink('ensureSafeStoreDir refuses nested escaping directory components and store prefix collisions', () => {
+    const ws = join(dir, 'ws-nested-guard');
+    const store = join(ws, '.untilproven');
+    const storeEvil = join(ws, '.untilproven-evil');
+    const outside = join(dir, 'outside-nested');
+    mkdirSync(store, { recursive: true });
+    mkdirSync(storeEvil, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+
+    // Multi-level nested component escaping before the leaf subdir exists
+    symlinkSync(outside, join(store, 'nested'));
+    expect(() => ensureSafeStoreDir(store, join(store, 'nested', 'deep'))).toThrow(UnsafePathError);
+    expect(readdirSync(outside)).toEqual([]);
+
+    // Store prefix collision (.untilproven vs .untilproven-evil)
+    symlinkSync(storeEvil, join(store, 'tasks'));
+    expect(() => ensureSafeStoreDir(store, join(store, 'tasks'))).toThrow(UnsafePathError);
+    expect(readdirSync(storeEvil)).toEqual([]);
+  });
+
+  itSymlink('writeStoreTempFile refuses a pre-planted symlink or hard link without modifying the outside target', () => {
+    const ws = join(dir, 'ws-temp-guard');
+    const store = join(ws, '.untilproven');
+    const outside = join(dir, 'outside-temp-target.txt');
+    const missing = join(dir, 'missing-temp-target.txt');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(outside, 'ORIGINAL');
+
+    const symTemp = join(store, 'state.json.sym.tmp');
+    symlinkSync(outside, symTemp);
+    expect(() => writeStoreTempFile(store, symTemp, 'OVERWRITTEN')).toThrow(UnsafePathError);
+    expect(readFileSync(outside, 'utf8')).toBe('ORIGINAL');
+
+    const danglingTemp = join(store, 'state.json.dangling.tmp');
+    symlinkSync(missing, danglingTemp);
+    expect(() => writeStoreTempFile(store, danglingTemp, 'OVERWRITTEN')).toThrow(UnsafePathError);
+    expect(existsSync(missing)).toBe(false);
+
+    const hardTemp = join(store, 'state.json.hard.tmp');
+    linkSync(outside, hardTemp);
+    expect(() => writeStoreTempFile(store, hardTemp, 'OVERWRITTEN')).toThrow();
+    expect(readFileSync(outside, 'utf8')).toBe('ORIGINAL');
+  });
+
+  it('does not let a regular file named .proof-of-done or .untilproven hide a parent workspace', async () => {
+    await contract();
+    await pod(['move', 'POD-1', 'in-progress']);
+
+    for (const [folder, name] of [
+      ['sub-legacy', '.proof-of-done'],
+      ['sub-current', '.untilproven'],
+    ] as const) {
+      const sub = join(dir, folder);
+      mkdirSync(sub, { recursive: true });
+      const decoy = join(sub, name);
+      writeFileSync(decoy, 'not a workspace folder\n');
+
+      const gate = await pod(['gate', '--in-progress'], { cwd: sub });
+      expect(gate.code, name).toBe(EXIT.notProven);
+      expect(gate.out, name).toContain('POD-1');
+
+      const hook = await pod(['gate', '--in-progress', '--hook'], { cwd: sub });
+      expect(hook.code, name).toBe(HOOK_BLOCK);
+      expect(hook.err, name).toContain('POD-1 needs evidence');
+      expect(readFileSync(decoy, 'utf8')).toBe('not a workspace folder\n');
+    }
+  });
+
+  it('does not treat a regular file beside a real workspace folder as a conflict', async () => {
+    const wsCurrent = join(dir, 'ws-current-file');
+    mkdirSync(join(wsCurrent, '.untilproven', 'tasks'), { recursive: true });
+    writeFileSync(join(wsCurrent, '.proof-of-done'), 'plain file\n');
+    expect((await pod(['list'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+    expect((await pod(['init'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+
+    const wsLegacy = join(dir, 'ws-legacy-file');
+    mkdirSync(join(wsLegacy, '.proof-of-done', 'tasks'), { recursive: true });
+    writeFileSync(join(wsLegacy, '.untilproven'), 'plain file\n');
+    const listed = await pod(['list'], { cwd: wsLegacy });
+    expect(listed.code).toBe(EXIT.ok);
+    expect(listed.err).toContain('.proof-of-done');
+    expect((await pod(['init'], { cwd: wsLegacy })).code).toBe(EXIT.ok);
+  });
+
+  it.each(['.untilproven', '.proof-of-done'])('refuses init cleanly when %s is a regular file', async (name) => {
+    const ws = join(dir, `ws-file-${name.slice(1)}`);
+    mkdirSync(ws, { recursive: true });
+    const file = join(ws, name);
+    writeFileSync(file, 'keep me\n');
+
+    const result = await pod(['init'], { cwd: ws });
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain(file);
+    expect(result.err).toContain('not a directory');
+    expect(result.err).not.toContain('ENOTDIR');
+    expect(readFileSync(file, 'utf8')).toBe('keep me\n');
+    expect(existsSync(join(ws, name === '.untilproven' ? '.proof-of-done' : '.untilproven'))).toBe(false);
+  });
+
+  it('accepts UNTILPROVEN_* environment variables and keeps POD_* working as fallbacks', async () => {
+    const [tests] = await contract();
+    const submitted = await call('submit-evidence', { criterionId: tests, kind: 'test_run', summary: 'Unit suite on the branch', passed: 43, failed: 0 });
+    const id = submitted.body['evidenceId'] as string;
+
+    const accepted = await pod(['accept', id], {
+      interactive: false,
+      env: { POD_USER: 'legacy-user', UNTILPROVEN_USER: 'new-user', UNTILPROVEN_ALLOW_NONINTERACTIVE: '1' },
+    });
+    expect(accepted.code).toBe(EXIT.ok);
+    expect(accepted.out).toContain('Accepted');
+    expect(accepted.out).toContain('as new-user.');
+
+    await pod(['new', 'Legacy env check', '-c', 'Checks fallback']);
+    const started = await pod(['start', 'POD-2'], {
+      interactive: false,
+      env: { POD_USER: 'legacy-user', POD_ALLOW_NONINTERACTIVE: '1' },
+    });
+    expect(started.code).toBe(EXIT.ok);
+    expect((await json<Shown>(['show', 'POD-2'])).criteria).toHaveLength(1);
   });
 
   it('runs as a program, and survives a reader that stops early', () => {
@@ -452,8 +926,9 @@ describe('the command line', () => {
     const cli = join(__dirname, '../src/local/cli.ts');
     const out = execFileSync(process.execPath, [tsx, cli, 'init'], { cwd: dir, encoding: 'utf8' });
     expect(out).toContain('Ready:');
+    expect(existsSync(root)).toBe(true);
     const status = execFileSync('sh', ['-c', `"${process.execPath}" "${tsx}" "${cli}" help | head -1; echo "exit \${PIPESTATUS:-0}"`], { cwd: dir, encoding: 'utf8' });
-    expect(status).toContain('Proof of Done');
+    expect(status).toContain('UntilProven');
     expect(status).not.toContain('EPIPE');
   }, 30_000);
 });

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the committed tree to the Marketplace registration of Proof of Done.
+# Deploys the committed tree to the Marketplace registration of UntilProven.
 #
 # The app has two Forge registrations that run the same code. manifest.yml holds the id
 # of the first, which people install from a link. Forge turns link sharing off for an app

@@ -149,7 +149,7 @@ export class ProjectService {
 
   private async project(projectId: string): Promise<ProjectInfo> {
     const id = typeof projectId === 'string' ? projectId.trim() : '';
-    if (!PROJECT_ID.test(id)) throw new PodError('invalid', 'Proof of Done needs a project to show this page.');
+    if (!PROJECT_ID.test(id)) throw new PodError('invalid', 'UntilProven needs a project to show this page.');
     const project = await this.jira.getProject(id, 'user');
     if (!project) throw new PodError('not_found', 'This project does not exist, or you do not have access to it.');
     return project;

@@ -453,7 +453,7 @@ describe('asking the graph through Forge', () => {
     expect(linked?.partial).toEqual(['deployment']);
     // One line per question, and never the answer.
     expect(console.warn).toHaveBeenCalledTimes(3);
-    expect(console.warn).toHaveBeenCalledWith('Proof of Done: the Teamwork Graph reported 1 problem(s). User is not permitted to query this organization');
+    expect(console.warn).toHaveBeenCalledWith('UntilProven: the Teamwork Graph reported 1 problem(s). User is not permitted to query this organization');
   });
 
   it('asks again for a page of builds the graph refused', async () => {
@@ -531,7 +531,7 @@ describe('asking the graph through Forge', () => {
     forge.request.mockResolvedValue(answer({ secret: 'body' }, false, 403));
     expect(await new ForgeGraphGateway().linkedWork('10001')).toBeNull();
     expect(console.warn).toHaveBeenCalledTimes(1);
-    expect(console.warn).toHaveBeenCalledWith('Proof of Done: the Teamwork Graph answered 403.');
+    expect(console.warn).toHaveBeenCalledWith('UntilProven: the Teamwork Graph answered 403.');
   });
 
   it('gives no answer when the graph goes on reporting errors and no data', async () => {
@@ -540,7 +540,7 @@ describe('asking the graph through Forge', () => {
     expect(await new ForgeGraphGateway().linkedWork('10001')).toBeNull();
     expect(forge.request).toHaveBeenCalledTimes(3);
     expect(console.warn).toHaveBeenCalledWith(
-      'Proof of Done: the Teamwork Graph reported 1 problem(s). Auth category: UNAUTHENTICATED is not allowed in service graph_store',
+      'UntilProven: the Teamwork Graph reported 1 problem(s). Auth category: UNAUTHENTICATED is not allowed in service graph_store',
     );
   });
 });
@@ -584,7 +584,7 @@ describe('the graph service', () => {
   it('reads a graph that fails, stays silent or takes too long as no answer', async () => {
     graph.mood = 'down';
     expect(await graphs.linked('10001')).toBeNull();
-    expect(console.warn).toHaveBeenCalledWith('Proof of Done: the Teamwork Graph could not be read. Error: The graph is down.');
+    expect(console.warn).toHaveBeenCalledWith('UntilProven: the Teamwork Graph could not be read. Error: The graph is down.');
     graph.mood = 'silent';
     expect(await graphs.linked('10001')).toBeNull();
     graph.mood = 'slow';

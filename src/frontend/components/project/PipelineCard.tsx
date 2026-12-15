@@ -76,7 +76,7 @@ export const PipelineCard = () => {
           <SectionMessage appearance="warning" title="Copy the key now. It is not shown again.">
             <Stack space="space.100">
               <CodeBlock text={key} language="text" />
-              <Text>Store it as a secret named PROOF_OF_DONE_KEY in your pipeline. Anyone who has it can report results for this project.</Text>
+              <Text>Store it as a secret named UNTILPROVEN_KEY in your pipeline. Anyone who has it can report results for this project.</Text>
             </Stack>
           </SectionMessage>
         )}

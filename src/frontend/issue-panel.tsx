@@ -160,7 +160,7 @@ const App = () => {
 
   if (!view) {
     return problem ? (
-      <SectionMessage appearance="error" title="Proof of Done could not load">
+      <SectionMessage appearance="error" title="UntilProven could not load">
         <Text>{problem}</Text>
       </SectionMessage>
     ) : (

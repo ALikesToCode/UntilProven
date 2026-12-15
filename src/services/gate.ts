@@ -25,7 +25,7 @@ export interface ValidatorResult {
   errorMessage?: string;
 }
 
-const PANEL_HINT = 'Add or review evidence in the Proof of Done panel.';
+const PANEL_HINT = 'Add or review evidence in the UntilProven panel.';
 
 /** Why the validator could not check a work item. */
 export type Unchecked = 'unreadable' | 'jira' | 'store';
@@ -38,13 +38,13 @@ const UNCHECKED: Record<Unchecked, (label: string) => string> = {
 
 /** The end of a refusal in a project that chose to refuse what the app cannot check. */
 export const REFUSES_BY_CHOICE =
-  'This project refuses a transition the app cannot check. Try again in a minute. If it lasts, someone who administers the project can let this work item through from its Proof of Done panel.';
+  'This project refuses a transition the app cannot check. Try again in a minute. If it lasts, someone who administers the project can let this work item through from its UntilProven panel.';
 /** The end of a refusal when the app could not read what the project chose. */
 export const REFUSES_BLIND =
   'It could not read what this project wants in that case either, so it refuses. Try again in a minute. If it lasts, a Jira admin can take the validator off this transition.';
 /** What Jira shows when the validator itself broke. */
 export const REFUSES_BROKEN =
-  'Proof of Done: a fault in the app stopped it from checking this work item, so it refuses the transition. Try again in a minute. If it lasts, a Jira admin can take the validator off this transition.';
+  'UntilProven: a fault in the app stopped it from checking this work item, so it refuses the transition. Try again in a minute. If it lasts, a Jira admin can take the validator off this transition.';
 
 export const PASS_GRANTED = 'gate.pass_granted';
 /** How far back in a work item's history the gate looks for a pass. */
@@ -129,7 +129,7 @@ export class GateService {
       const backTo = await this.moveBack(issue, change.fromStatusId);
       if (backTo) {
         const commented = await this.comment(issue, [
-          `Proof of Done moved ${issue.key} back to ${backTo}. ${decision.reason}`,
+          `UntilProven moved ${issue.key} back to ${backTo}. ${decision.reason}`,
           `${PANEL_HINT} Then close it again.`,
         ]);
         await this.record(issue, change, 'gate.bounced', { ...base, reason: decision.reason, backTo, commented });
@@ -168,7 +168,7 @@ export class GateService {
       if (!issue) why = 'unreadable';
     } catch (error) {
       why = 'jira';
-      console.error(`Proof of Done: the validator could not read ${issueRef} from Jira. ${errorLine(error)}`);
+      console.error(`UntilProven: the validator could not read ${issueRef} from Jira. ${errorLine(error)}`);
     }
 
     const issueId = issue?.id ?? knownId ?? (/^\d+$/.test(issueRef) ? issueRef : null);
@@ -214,20 +214,20 @@ export class GateService {
 
     if (!why) {
       await this.note(refer, 'gate.blocked', { reason });
-      return { result: false, errorMessage: `Proof of Done: ${reason} ${PANEL_HINT}` };
+      return { result: false, errorMessage: `UntilProven: ${reason} ${PANEL_HINT}` };
     }
 
     if (settings && !settings.strictGate) {
       // No comment from here: Jira holds the work item while it asks, and a write to it
       // waits until the validator has timed out. The history and the log carry the record.
       await this.note(refer, 'gate.unchecked', { reason, why });
-      console.warn(`Proof of Done: could not check ${label} (${why}) and let the transition through, as the project chose.`);
+      console.warn(`UntilProven: could not check ${label} (${why}) and let the transition through, as the project chose.`);
       return { result: true };
     }
 
     await this.note(refer, 'gate.blocked', { reason, why, unchecked: true });
-    console.warn(`Proof of Done: could not check ${label} (${why}) and refused the transition.`);
-    return { result: false, errorMessage: `Proof of Done: ${reason} ${settings ? REFUSES_BY_CHOICE : REFUSES_BLIND}` };
+    console.warn(`UntilProven: could not check ${label} (${why}) and refused the transition.`);
+    return { result: false, errorMessage: `UntilProven: ${reason} ${settings ? REFUSES_BY_CHOICE : REFUSES_BLIND}` };
   }
 
   /**
@@ -268,7 +268,7 @@ export class GateService {
     try {
       return await load();
     } catch (error) {
-      console.error(`Proof of Done: the validator could not read the ${what} of ${label}. ${errorLine(error)}`);
+      console.error(`UntilProven: the validator could not read the ${what} of ${label}. ${errorLine(error)}`);
       return null;
     }
   }
@@ -296,7 +296,7 @@ export class GateService {
         data: { ...data, status: refer.status },
       });
     } catch (error) {
-      console.warn(`Proof of Done: could not record ${type === 'gate.blocked' ? 'the refusal' : type} for ${refer.label}. ${errorLine(error)}`);
+      console.warn(`UntilProven: could not record ${type === 'gate.blocked' ? 'the refusal' : type} for ${refer.label}. ${errorLine(error)}`);
     }
   }
 
@@ -312,7 +312,7 @@ export class GateService {
       await this.jira.transition(issue.id, back.id);
       return back.toStatusName;
     } catch (error) {
-      console.warn(`Proof of Done: could not move ${issue.key} back. ${errorLine(error)}`);
+      console.warn(`UntilProven: could not move ${issue.key} back. ${errorLine(error)}`);
       return null;
     }
   }
@@ -323,7 +323,7 @@ export class GateService {
       await this.jira.addComment(issue.id, paragraphs);
       return true;
     } catch (error) {
-      console.warn(`Proof of Done: could not comment on ${issue.key}. ${errorLine(error)}`);
+      console.warn(`UntilProven: could not comment on ${issue.key}. ${errorLine(error)}`);
       return false;
     }
   }

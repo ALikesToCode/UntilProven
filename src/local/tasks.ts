@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
+import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, replaceStoreFile, unsafeFileMessage } from './path-guard';
 
 /**
  * Work items of the local adapter: one Markdown file per task.
@@ -113,14 +114,21 @@ export function projectIdOf(projectKey: string): string {
 }
 
 export class TaskFolder {
-  constructor(private readonly dir: string) {}
+  private readonly storeRoot: string;
+
+  constructor(
+    private readonly dir: string,
+    storeRoot?: string,
+  ) {
+    this.storeRoot = storeRoot ? resolve(storeRoot) : dirname(resolve(dir));
+  }
 
   private path(key: string): string {
     return join(this.dir, `${key}.md`);
   }
 
   keys(): string[] {
-    if (!existsSync(this.dir)) return [];
+    if (!assertSafeStoreDir(this.storeRoot, this.dir).exists) return [];
     return readdirSync(this.dir)
       .filter((name) => name.endsWith('.md') && TASK_KEY.test(name.slice(0, -3)))
       .map((name) => name.slice(0, -3))
@@ -130,10 +138,22 @@ export class TaskFolder {
   /** The task with that key, whatever the case of its letters. */
   get(key: string): Task | null {
     if (!TASK_KEY.test(key)) return null;
-    const actual = existsSync(this.path(key)) ? key : this.keys().find((k) => k.toLowerCase() === key.toLowerCase());
-    if (!actual) return null;
+    const direct = this.path(key);
+    let actual: string | undefined;
+    if (assertSafeStoreFile(this.storeRoot, direct) === 'file') {
+      actual = key;
+    } else {
+      actual = this.keys().find((k) => k.toLowerCase() === key.toLowerCase());
+      if (!actual) return null;
+      if (assertSafeStoreFile(this.storeRoot, this.path(actual)) !== 'file') return null;
+    }
     const file = this.path(actual);
-    return parseTask(actual, readFileSync(file, 'utf8'), Math.floor(statSync(file).mtimeMs));
+    try {
+      return parseTask(actual, readFileSync(file, 'utf8'), Math.floor(statSync(file).mtimeMs));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
   }
 
   all(): Task[] {
@@ -143,10 +163,10 @@ export class TaskFolder {
   }
 
   save(task: Task): void {
-    mkdirSync(this.dir, { recursive: true });
-    const temp = `${this.path(task.key)}.${process.pid}.tmp`;
-    writeFileSync(temp, formatTask(task));
-    renameSync(temp, this.path(task.key));
+    if (!TASK_KEY.test(task.key)) {
+      throw new UnsafePathError(this.path(task.key), unsafeFileMessage(this.path(task.key)));
+    }
+    replaceStoreFile(this.storeRoot, this.path(task.key), formatTask(task));
   }
 
   /**
@@ -155,9 +175,16 @@ export class TaskFolder {
    * it does not exist, and the loser takes the next number.
    */
   create(projectKey: string, task: Omit<Task, 'key' | 'projectKey'>): Task {
-    mkdirSync(this.dir, { recursive: true });
+    if (!TASK_KEY.test(`${projectKey}-1`)) {
+      throw new UnsafePathError(this.path(`${projectKey}-1`), unsafeFileMessage(this.path(`${projectKey}-1`)));
+    }
+    ensureSafeStoreDir(this.storeRoot, this.dir);
     for (let attempt = 0; attempt < 100; attempt++) {
-      const created: Task = { ...task, key: this.nextKey(projectKey), projectKey };
+      const key = this.nextKey(projectKey);
+      if (!TASK_KEY.test(key)) {
+        throw new UnsafePathError(this.path(key), unsafeFileMessage(this.path(key)));
+      }
+      const created: Task = { ...task, key, projectKey };
       try {
         writeFileSync(this.path(created.key), formatTask(created), { flag: 'wx' });
         return created;

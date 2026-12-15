@@ -19,7 +19,7 @@ const App = () => {
     return (
       <Box xcss={page}>
         {problem ? (
-          <SectionMessage appearance="error" title="Proof of Done could not load">
+          <SectionMessage appearance="error" title="UntilProven could not load">
             <Text>{problem}</Text>
           </SectionMessage>
         ) : (
@@ -33,7 +33,7 @@ const App = () => {
     <Box xcss={page}>
       <Stack space="space.300">
         <Text>
-          The rules of proof for {view.project.name}. The meter and the work under contract are on the project's Proof of Done page.
+          The rules of proof for {view.project.name}. The meter and the work under contract are on the project's UntilProven page.
         </Text>
         <SettingsForm view={view} onSaved={(settings) => setView((current) => (current ? { ...current, settings } : current))} />
       </Stack>

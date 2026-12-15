@@ -145,7 +145,7 @@ describe('creating a contract', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const view = await service.createContract('MOBL-1', ALICE, { withSuggestions: true });
     expect(view.criteria).toHaveLength(3);
-    expect(logged).toHaveBeenCalledWith('Proof of Done: could not write the proof property of MOBL-1. Error: Jira is down');
+    expect(logged).toHaveBeenCalledWith('UntilProven: could not write the proof property of MOBL-1. Error: Jira is down');
   });
 });
 

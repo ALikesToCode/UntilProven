@@ -48,7 +48,7 @@ const App = () => {
     return (
       <Box xcss={page}>
         {problem ? (
-          <SectionMessage appearance="error" title="Proof of Done could not load">
+          <SectionMessage appearance="error" title="UntilProven could not load">
             <Text>{problem}</Text>
           </SectionMessage>
         ) : (
@@ -73,7 +73,7 @@ const App = () => {
         {view.canAdmin && <GuideCard siteUrl={siteUrl} onChanged={() => load(days)} />}
         <MeterCard meter={view.meter} view={view} busy={busy} onWindow={setDays} />
         <SampleCard view={view} onChanged={() => load(days)} />
-        <Tabs id="proof-of-done-project">
+        <Tabs id="untilproven-project">
           <TabList>
             <Tab>Work under contract</Tab>
             <Tab>Settings</Tab>

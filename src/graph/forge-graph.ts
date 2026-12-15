@@ -284,14 +284,14 @@ export class ForgeGraphGateway implements GraphGateway {
   private async ask(query: string, variables: Record<string, string>, operation: string): Promise<{ body: unknown } | null> {
     const response = await api.asUser().requestTeamworkGraph(query, variables, operation);
     if (!response.ok) {
-      console.warn(`Proof of Done: the Teamwork Graph answered ${response.status}.`);
+      console.warn(`UntilProven: the Teamwork Graph answered ${response.status}.`);
       return null;
     }
     const body: unknown = await response.json();
     const errors = object(body)['errors'];
     if (Array.isArray(errors) && errors.length > 0) {
       // One line, and never the answer itself: it can name a team's pull requests.
-      console.warn(`Proof of Done: the Teamwork Graph reported ${errors.length} problem(s). ${line(object(errors[0])['message'])}`);
+      console.warn(`UntilProven: the Teamwork Graph reported ${errors.length} problem(s). ${line(object(errors[0])['message'])}`);
     }
     return { body };
   }

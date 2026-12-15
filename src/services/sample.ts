@@ -27,7 +27,7 @@ export function sampleDescription(item: SampleItem): AdfNode {
       paragraph(item.intro),
       { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Acceptance criteria' }] },
       { type: 'bulletList', content: item.criteria.map((c) => ({ type: 'listItem', content: [paragraph(c.text)] })) },
-      paragraph("Sample data from Proof of Done. Remove it from the project's Proof of Done page."),
+      paragraph("Sample data from UntilProven. Remove it from the project's UntilProven page."),
     ],
   };
 }
@@ -193,7 +193,7 @@ export class SampleService {
 
   private async project(projectId: string): Promise<ProjectInfo> {
     const id = typeof projectId === 'string' ? projectId.trim() : '';
-    if (!PROJECT_ID.test(id)) throw new PodError('invalid', 'Proof of Done needs a project for sample data.');
+    if (!PROJECT_ID.test(id)) throw new PodError('invalid', 'UntilProven needs a project for sample data.');
     const project = await this.jira.getProject(id, 'user');
     if (!project) throw new PodError('not_found', 'This project does not exist, or you do not have access to it.');
     return project;
@@ -210,7 +210,7 @@ export class SampleService {
       return { name: transition.toStatusName, category };
     } catch (error) {
       // The workflow may need a field or forbid the move. The sample still works, in the status it has.
-      console.warn(`Proof of Done: could not move sample work item ${issueId}. ${errorLine(error)}`);
+      console.warn(`UntilProven: could not move sample work item ${issueId}. ${errorLine(error)}`);
       return null;
     }
   }
@@ -274,7 +274,7 @@ export class SampleService {
           await this.jira.addComment(issue.id, doneWithoutProofComment(issue.key, status.name, decision.reason));
         } catch (error) {
           commented = false;
-          console.warn(`Proof of Done: could not comment on sample work item ${issue.key}. ${errorLine(error)}`);
+          console.warn(`UntilProven: could not comment on sample work item ${issue.key}. ${errorLine(error)}`);
         }
         events.push(event('gate.warned', { status: status.name, reason: decision.reason, commented, sample: true }));
       }

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-import { mkdirSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { PodError, errorLine } from '../core/errors';
 import { REQUIRED_KINDS } from '../core/types';
 import { Caller } from '../services/contracts';
 import { ContractView, CriterionView, EvidenceView } from '../services/view';
-import { HOME, LocalApp, findRoot, openLocal } from './app';
+import { HOME, LEGACY_HOME, LocalApp, inspectWorkspaceDir, locateRoot, openLocal } from './app';
 import { StoreError } from './file-store';
 import { runDemo } from './demo';
 import { serve } from './mcp-server';
+import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, unsafeDirMessage } from './path-guard';
 import { STATUSES, STATUS_NAME, TASK_KEY, TaskStatus } from './tasks';
 import { localText } from './wording';
 
@@ -34,16 +34,16 @@ export interface Io {
   now?: () => number;
 }
 
-const USAGE = `Proof of Done ${VERSION}: a guard for work handed to AI agents.
+const USAGE = `UntilProven ${VERSION}: a guard for work handed to AI agents.
 
-Usage: proof-of-done <command> [options]
+Usage: untilproven <command> [options]
 
 See it first
   demo                              An agent says "done" five times and the gate answers.
                                     Needs no folder and no account
 
 Set up and write work
-  init                              Create the .proof-of-done folder here
+  init                              Create the .untilproven folder here
   new "<summary>" [-c "<criterion>"]...  [--project KEY] [--assignee NAME]
                                     Create a task file with its acceptance criteria
   list                              Every task and where its proof stands
@@ -73,8 +73,8 @@ For the agent
   mcp                               Serve the agent's five tools over stdio
 
 Options for every command
-  --dir PATH    The .proof-of-done folder. Default: the nearest one at or above here
-  --as NAME     Who you are. Default: $POD_USER, then your login name
+  --dir PATH    The .untilproven folder. Default: the nearest one at or above here
+  --as NAME     Who you are. Default: $UNTILPROVEN_USER (or $POD_USER), then your login name
   --json        Print JSON where the command has a JSON form
 `;
 
@@ -167,7 +167,7 @@ function contractLines(view: ContractView): string[] {
   if (!view.exists) {
     lines.push('  No done contract yet.');
     for (const s of view.suggestions) lines.push(`  would add: ${s.text}`);
-    if (view.suggestions.length > 0) lines.push(`  Run: proof-of-done start ${view.issue.key}`);
+    if (view.suggestions.length > 0) lines.push(`  Run: untilproven start ${view.issue.key}`);
     return lines;
   }
   lines.push(`  ${view.summary.proven} of ${view.summary.total} criteria proven. Gate: ${view.gate.pass ? 'PASS' : 'NO'}. ${view.gate.reason}`);
@@ -189,11 +189,16 @@ interface Context {
 
 /** Commands that decide something. They are for a person, so they want one at the keyboard. */
 function personOnly(ctx: Context, what: string): void {
-  if (ctx.io.interactive || ctx.io.env['POD_ALLOW_NONINTERACTIVE'] === '1') return;
+  const allow = (ctx.io.env['UNTILPROVEN_ALLOW_NONINTERACTIVE'] ?? ctx.io.env['POD_ALLOW_NONINTERACTIVE']) === '1';
+  if (ctx.io.interactive || allow) return;
   throw new PodError(
     'forbidden',
-    `Only a person may ${what}, and this command is not running in a terminal. Run it yourself. A pipeline that acts for a reviewer sets POD_ALLOW_NONINTERACTIVE=1.`,
+    `Only a person may ${what}, and this command is not running in a terminal. Run it yourself. A pipeline that acts for a reviewer sets UNTILPROVEN_ALLOW_NONINTERACTIVE=1 (or POD_ALLOW_NONINTERACTIVE=1).`,
   );
+}
+
+function legacyFolderNote(path: string): string {
+  return `UntilProven: using ${LEGACY_HOME} in ${dirname(path)}; you can rename it to ${HOME} when ready.`;
 }
 
 function print(ctx: Context, value: unknown, lines: string[]): void {
@@ -203,7 +208,7 @@ function print(ctx: Context, value: unknown, lines: string[]): void {
 
 async function findEvidence(ctx: Context, evidenceId: string): Promise<string> {
   const row = ctx.app.store.read().evidence.find((e) => e.id === evidenceId);
-  if (!row) throw new PodError('not_found', `No evidence has the id ${evidenceId}. Run "proof-of-done review" for the ids.`);
+  if (!row) throw new PodError('not_found', `No evidence has the id ${evidenceId}. Run "untilproven review" for the ids.`);
   return row.issueId;
 }
 
@@ -246,7 +251,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     const lines = rows.map(
       (r) => `${r.key.padEnd(10)} ${STATUS_NAME[r.status].padEnd(12)} ${(r.contract ? `${r.proven}/${r.total} proven` : 'no contract').padEnd(14)} ${r.summary}`,
     );
-    print(ctx, rows, lines.length > 0 ? lines : ['No tasks yet. Create one with: proof-of-done new "<summary>" -c "<criterion>"']);
+    print(ctx, rows, lines.length > 0 ? lines : ['No tasks yet. Create one with: untilproven new "<summary>" -c "<criterion>"']);
     return EXIT.ok;
   },
 
@@ -328,7 +333,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
         }
       }
     }
-    if (waiting.length > 0) lines.push('Decide with: proof-of-done accept EVIDENCE_ID   or   proof-of-done reject EVIDENCE_ID --reason "<why>"');
+    if (waiting.length > 0) lines.push('Decide with: untilproven accept EVIDENCE_ID   or   untilproven reject EVIDENCE_ID --reason "<why>"');
     print(ctx, waiting, waiting.length > 0 ? lines : ['No evidence waits for a review.']);
     return EXIT.ok;
   },
@@ -350,7 +355,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     if (status === 'done' && task.status !== 'done') {
       const answer = await ctx.app.gate.validate(task.key, ctx.person.accountId);
       if (!answer.result) {
-        ctx.io.err(localText(answer.errorMessage ?? 'Proof of Done: this task is not proven.'));
+        ctx.io.err(localText(answer.errorMessage ?? 'UntilProven: this task is not proven.'));
         return EXIT.notProven;
       }
     }
@@ -436,15 +441,15 @@ export const HOOK_BLOCK = 2;
 function hookAnswer(ctx: Context, failed: Array<{ key: string; needsEvidence: string[]; needsAttestation: number; waitsForReview: number }>): number {
   const open = failed.filter((r) => r.needsEvidence.length > 0);
   if (open.length > 0) {
-    ctx.io.err('Proof of Done: this work is not proven, so do not report it as done.');
+    ctx.io.err('UntilProven: this work is not proven, so do not report it as done.');
     for (const r of open) for (const text of r.needsEvidence) ctx.io.err(`  ${r.key} needs evidence: ${text}`);
     ctx.io.err('Submit evidence for each with the submit-evidence tool. If a criterion cannot be met, say so to the person instead of claiming it.');
     return HOOK_BLOCK;
   }
   const waiting = failed.filter((r) => r.waitsForReview > 0);
-  if (waiting.length > 0) ctx.io.out(`Proof of Done: ${waiting.map((r) => r.key).join(', ')} wait${waiting.length === 1 ? 's' : ''} for a person's review. Not done yet.`);
+  if (waiting.length > 0) ctx.io.out(`UntilProven: ${waiting.map((r) => r.key).join(', ')} wait${waiting.length === 1 ? 's' : ''} for a person's review. Not done yet.`);
   const attest = failed.filter((r) => r.needsAttestation > 0);
-  if (attest.length > 0) ctx.io.out(`Proof of Done: ${attest.map((r) => r.key).join(', ')} need${attest.length === 1 ? 's' : ''} a person's attestation. Not done yet.`);
+  if (attest.length > 0) ctx.io.out(`UntilProven: ${attest.map((r) => r.key).join(', ')} need${attest.length === 1 ? 's' : ''} a person's attestation. Not done yet.`);
   return EXIT.ok;
 }
 
@@ -479,31 +484,67 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return runDemo(io.out) ? EXIT.ok : EXIT.notProven;
     }
     if (command === 'init') {
-      const root = resolve(io.cwd, flag(args, 'dir') ?? HOME);
-      mkdirSync(join(root, 'tasks'), { recursive: true });
+      const given = flag(args, 'dir');
+      let root: string;
+      let isLegacy = false;
+      if (given) {
+        root = resolve(io.cwd, given);
+      } else {
+        const dir = resolve(io.cwd);
+        const found = inspectWorkspaceDir(dir);
+        if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeDirMessage(found.path));
+        if (found.kind === 'conflict') {
+          throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${found.dir}. Keep only one so they cannot disagree.`);
+        }
+        if (found.kind === 'not_dir') {
+          throw new UsageError(`Cannot initialize here: ${found.path} exists and is not a directory. Remove or rename it first.`);
+        }
+        if (found.kind === 'legacy') {
+          root = found.path;
+          isLegacy = true;
+        } else {
+          root = found.kind === 'current' ? found.path : join(dir, HOME);
+        }
+      }
+      ensureSafeStoreDir(root, join(root, 'tasks'));
+      if (isLegacy) io.err(legacyFolderNote(root));
       io.out(`Ready: ${root}`);
-      io.out('Next: proof-of-done new "<summary>" -c "<criterion>" -c "<criterion>"');
+      io.out('Next: untilproven new "<summary>" -c "<criterion>" -c "<criterion>"');
       return EXIT.ok;
     }
     const handler = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
-    if (!handler) throw new UsageError(`Unknown command ${command}. Run "proof-of-done help".`);
+    if (!handler) throw new UsageError(`Unknown command ${command}. Run "untilproven help".`);
     const given = flag(args, 'dir');
-    const root = given ? resolve(io.cwd, given) : findRoot(io.cwd);
-    if (!root) throw new UsageError(`No ${HOME} folder here or above. Run "proof-of-done init" first.`);
-    const who = (flag(args, 'as') ?? io.env['POD_USER'] ?? userInfo().username).trim();
-    if (!who) throw new UsageError('Say who you are with --as NAME or POD_USER.');
+    let root: string;
+    let isLegacy = false;
+    if (given) {
+      root = resolve(io.cwd, given);
+    } else {
+      const found = locateRoot(io.cwd);
+      if (!found) throw new UsageError(`No ${HOME} folder here or above. Run "untilproven init" first.`);
+      if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeDirMessage(found.path));
+      if (found.kind === 'conflict') {
+        throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${found.dir}. Keep only one so they cannot disagree.`);
+      }
+      isLegacy = found.kind === 'legacy';
+      root = found.path;
+    }
+    assertSafeStoreDir(root, join(root, 'tasks'));
+    if (isLegacy) io.err(legacyFolderNote(root));
+    const who = (flag(args, 'as') ?? io.env['UNTILPROVEN_USER'] ?? io.env['POD_USER'] ?? userInfo().username).trim();
+    if (!who) throw new UsageError('Say who you are with --as NAME or UNTILPROVEN_USER (or POD_USER).');
     for (const key of args.positional.slice(1)) {
       if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key) && !TASK_KEY.test(key)) throw new UsageError(`${key} is not a task key.`);
     }
     const app = openLocal(root, io.now);
     return await handler({ app, args, io, person: { accountId: who, via: 'ui' }, json: has(args, 'json') });
   } catch (error) {
-    if (error instanceof UsageError) {
+    if (error instanceof UsageError || error instanceof UnsafePathError) {
       io.err(error.message);
     } else if (error instanceof PodError || error instanceof StoreError) {
-      io.err(`Proof of Done: ${localText(error.message)}`);
+      io.err(`UntilProven: ${localText(error.message)}`);
     } else {
-      io.err(`Proof of Done: the command failed. ${errorLine(error)}`);
+      io.err(`UntilProven: the command failed. ${errorLine(error)}`);
     }
     return EXIT.error;
   }
@@ -526,7 +567,7 @@ if (require.main === module) {
       process.exitCode = code;
     },
     (error) => {
-      process.stderr.write(`Proof of Done: ${errorLine(error)}\n`);
+      process.stderr.write(`UntilProven: ${errorLine(error)}\n`);
       process.exitCode = EXIT.error;
     },
   );

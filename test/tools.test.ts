@@ -42,7 +42,7 @@ describe('who and what a tool call is about', () => {
     expect(result).toEqual({
       ok: false,
       code: 'forbidden',
-      error: 'This call does not say which Atlassian account it runs as, so Proof of Done cannot tell what it may see.',
+      error: 'This call does not say which Atlassian account it runs as, so UntilProven cannot tell what it may see.',
     });
   });
 
@@ -119,7 +119,7 @@ describe('running a tool', () => {
       ok: false,
       code: 'needs_access',
       error:
-        'Proof of Done cannot act as you yet. Open the Proof of Done panel on any work item in Jira, choose Allow access, and then call this tool again.',
+        'UntilProven cannot act as you yet. Open the UntilProven panel on any work item in Jira, choose Allow access, and then call this tool again.',
     });
   });
 
@@ -129,8 +129,8 @@ describe('running a tool', () => {
     };
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const result = await runTool(agent, 'get-done-contract', { issueKey: 'MOBL-1', summary: 'secret plan' }, ALICE);
-    expect(result).toEqual({ ok: false, code: 'internal', error: 'Proof of Done could not finish this call. Try it again.' });
-    expect(error).toHaveBeenCalledWith('Proof of Done: tool get-done-contract failed. Error: socket hang up at 10.0.0.7');
+    expect(result).toEqual({ ok: false, code: 'internal', error: 'UntilProven could not finish this call. Try it again.' });
+    expect(error).toHaveBeenCalledWith('UntilProven: tool get-done-contract failed. Error: socket hang up at 10.0.0.7');
     expect(JSON.stringify(error.mock.calls)).not.toContain('secret plan');
   });
 });

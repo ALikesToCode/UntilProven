@@ -15,10 +15,10 @@ import { localWording } from './wording';
  */
 
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
-export const SERVER_NAME = 'proof-of-done';
+export const SERVER_NAME = 'untilproven';
 
 const INSTRUCTIONS =
-  'Proof of Done guards the work you are given. Call get-context-pack before you start a work item. Submit evidence for each criterion with submit-evidence. A person reviews it; you cannot accept your own evidence. Report the work as done only when get-done-contract says proof.state is proven.';
+  'UntilProven guards the work you are given. Call get-context-pack before you start a work item. Submit evidence for each criterion with submit-evidence. A person reviews it; you cannot accept your own evidence. Report the work as done only when get-done-contract says proof.state is proven.';
 
 type Json = Record<string, unknown>;
 type Id = string | number | null;
@@ -93,7 +93,7 @@ export async function serve(app: LocalApp, options: ServerOptions, input: Readab
         const answer = await handleMessage(app, options, message);
         if (answer) send(answer);
       } catch (error) {
-        console.error(`Proof of Done: the tool server failed on a message. ${errorLine(error)}`);
+        console.error(`UntilProven: the tool server failed on a message. ${errorLine(error)}`);
         const id = isObject(message) && (typeof message['id'] === 'string' || typeof message['id'] === 'number') ? (message['id'] as Id) : null;
         send(failure(id, -32603, 'Internal error.'));
       }

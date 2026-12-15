@@ -1,18 +1,18 @@
 ---
-name: proof-of-done
-description: Prove work before reporting it done, through the Proof of Done MCP tools. Use when you are given a work item under Proof of Done to implement, fix or finish, in Jira or as a task file, or asked what a work item still needs before it can close.
-compatibility: Needs the Proof of Done MCP server connected to this agent, from the Jira app or from the local command.
+name: untilproven
+description: Prove work before reporting it done, through the UntilProven MCP tools. Use when you are given a work item under UntilProven to implement, fix or finish, in Jira or as a task file, or asked what a work item still needs before it can close.
+compatibility: Needs the UntilProven MCP server connected to this agent, from the Jira app or from the local command.
 ---
 
-# Proof of Done
+# UntilProven
 
-A Jira work item under Proof of Done has a done contract, which is a list of criteria. A criterion is proven when you submit evidence for it and someone else accepts that evidence. The work is done when every criterion is proven, and your report says "done" only then.
+A Jira work item under UntilProven has a done contract, which is a list of criteria. A criterion is proven when you submit evidence for it and someone else accepts that evidence. The work is done when every criterion is proven, and your report says "done" only then.
 
 ## The loop
 
 1. **Read the contract before anything else.** Call `get-context-pack` with the work item key. It returns the description, the parent, linked work, recent comments, the `contract`, the `rules` of proof in this project, and `projectNotes` (lessons the team saved from past reviews in this project — follow them before changing code). `development`, when present, lists the pull requests, builds and deployments Jira already links to the work item.
    - When `contract.hasContract` is false and `contract.suggested` lists criteria, call `start-done-contract`.
-   - When there is no contract and nothing is suggested, the work cannot be proven yet. Ask the person to write the contract in the Proof of Done panel.
+   - When there is no contract and nothing is suggested, the work cannot be proven yet. Ask the person to write the contract in the UntilProven panel.
 2. **Plan against the criteria.** Each criterion has an `id`, its `text`, and `needs`, the kind of evidence it takes. Decide how you will prove each one before you start.
 3. **Do the work.** Put the work item key in the branch name, the pull request title or a commit message, as in `ABC-123-lock-accounts`. A code host connected to Jira then links your pull request and its builds to the work item, and the reviewer sees Jira confirm them.
 4. **Submit evidence one criterion at a time.** Call `submit-evidence` as soon as a criterion is met, with what you observed in this session.
@@ -58,10 +58,10 @@ An answer with `ok: false` has a `code` and an `error` sentence that says what t
 
 ## Connecting
 
-The tools come from the Proof of Done MCP server at `https://mcp.atlassian.com/forge/8c9b1b0d-9480-40dc-b852-5f17375dd7fd`. Your client may show their names with a prefix. When the app was installed from the Atlassian Marketplace, that address ends in a different id, which the README in the app's repository lists.
+The tools come from the UntilProven MCP server at `https://mcp.atlassian.com/forge/8c9b1b0d-9480-40dc-b852-5f17375dd7fd`. Your client may show their names with a prefix. When the app was installed from the Atlassian Marketplace, that address ends in a different id, which the README in the app's repository lists.
 
-Without Jira, the same five tools come from the command `proof-of-done mcp`, run in the repository that holds the `.proof-of-done` folder. A work item is then a task file, and a person reviews with the `proof-of-done` command.
+Without Jira, the same five tools come from the command `untilproven mcp`, run in the repository that holds the `.untilproven` folder. A work item is then a task file, and a person reviews with the `untilproven` command.
 
-- In Claude Code, run `claude mcp add --transport http proof-of-done https://mcp.atlassian.com/forge/8c9b1b0d-9480-40dc-b852-5f17375dd7fd`, then `/mcp` to sign in.
-- A site admin has to turn the tools on first, under Atlassian Administration, Apps, Sites, the site, Connected apps, Proof of Done, Tools.
-- The person you act for opens the Proof of Done panel on any work item once and chooses Allow access.
+- In Claude Code, run `claude mcp add --transport http untilproven https://mcp.atlassian.com/forge/8c9b1b0d-9480-40dc-b852-5f17375dd7fd`, then `/mcp` to sign in.
+- A site admin has to turn the tools on first, under Atlassian Administration, Apps, Sites, the site, Connected apps, UntilProven, Tools.
+- The person you act for opens the UntilProven panel on any work item once and chooses Allow access.

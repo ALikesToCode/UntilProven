@@ -32,7 +32,7 @@ export const items = (block: string, name: string): string[] => {
 /** The folder a resource key points at. */
 export const resourcePath = (key: string): string => new RegExp(`^  - key: ${key}\\n    path: (.+)$`, 'm').exec(manifest)?.[1]?.trim() ?? '';
 
-/** The file behind a value such as `resource:icons;proof-of-done.svg`. */
+/** The file behind a value such as `resource:icons;untilproven.svg`. */
 export function resourceFile(reference: string): string {
   const match = /^resource:([^;]+);(.+)$/.exec(reference);
   return match ? repoFile(`${resourcePath(match[1]!)}/${match[2]!}`) : '';

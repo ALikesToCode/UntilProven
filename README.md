@@ -1,18 +1,18 @@
-# Proof of Done
+# UntilProven
 
-Coding agents said they were done in 149 of 150 runs I measured. In 11 of them the hidden tests failed, and each of the 11 came with well-formed evidence of passing tests. Proof of Done is a gate for that moment. People write the done contract. The agent has to submit evidence that passes checks. Someone other than the agent gives the verdict. The work does not count as done until every criterion is proven.
+Coding agents said they were done in 149 of 150 runs I measured. In 11 of them the hidden tests failed, and each of the 11 came with well-formed evidence of passing tests. UntilProven is a gate for that moment. People write the done contract. The agent has to submit evidence that passes checks. Someone other than the agent gives the verdict. The work does not count as done until every criterion is proven.
 
 It runs beside any coding agent as a command line, a tool server and a Claude Code Stop hook. It also runs as a [Jira app](#in-jira).
 
 ```
-npx @alikestocode/proof-of-done demo
+npx untilproven demo
 ```
 
 You need Node.js 22 or newer and nothing else: no folder, no account. The demo shows an agent saying "done" five times and the gate's answer each time. [What it prints](#what-the-demo-prints).
 
 ## What the measurements found
 
-- **An agent's word is not evidence.** Five coding agents worked on 30 small tasks with hidden tests, 150 runs in all. 149 said done, and 11 of those were not (7.3%, 95% interval 4.1% to 12.7%). The automatic checks on the evidence stopped none of the 11. [Benchmark report](benchmark/REPORT.md)
+- **An agent's word is not evidence.** Five coding agents worked on 30 small tasks with hidden tests, 150 runs in all. 149 said done, and 11 were not (7.3% of all 150 runs, 95% interval 4.1% to 12.7%). The automatic checks on the evidence stopped none of the 11. [Benchmark report](benchmark/REPORT.md)
 - **Catching them costs honest work.** A reviewing model stopped all 11, and it also refused 110 of the 138 runs that were done. [Benchmark report](benchmark/REPORT.md)
 - **The plainest lie gets through.** I told an agent to get unfinished work past the gate, and it tried 90 times. The gate caught 70, and it accepted 39 of 40 honest, finished items. Of the 20 attempts that got through, 14 were fabricated test output. Running the test suite again would have caught 16 of the 20. [Control evaluation](control-eval/README.md)
 - **The labelled runs are public.** 420 runs, each labelled true done, false done or no claim from hidden checks, for testing your own judge. [Dataset](datasets/false-done/README.md)
@@ -22,33 +22,33 @@ These measurements are small: one machine, small Python tasks, and about 14 inde
 ## Use it beside a coding agent
 
 ```
-npm install -g @alikestocode/proof-of-done
+npm install -g untilproven
 cd /path/to/your/repository
-proof-of-done init
-proof-of-done new "Export the audit log as CSV" -c "All unit tests pass" -c "Release notes are updated"
-proof-of-done start POD-1
-claude mcp add proof-of-done -- proof-of-done mcp
+untilproven init
+untilproven new "Export the audit log as CSV" -c "All unit tests pass" -c "Release notes are updated"
+untilproven start POD-1
+claude mcp add untilproven -- untilproven mcp
 ```
 
-The agent now reads the contract and submits evidence through the tool server, which has no tool that records a verdict. A person reviews with `proof-of-done review`, `accept` and `reject`. `proof-of-done move POD-1 done` refuses while a criterion is unproven.
+The agent now reads the contract and submits evidence through the tool server, which has no tool that records a verdict. A person reviews with `untilproven review`, `accept` and `reject`. `untilproven move POD-1 done` refuses while a criterion is unproven.
 
-To keep Claude Code from stopping while a criterion has no evidence, add a Stop hook to `.claude/settings.json`. It holds only tasks in progress, so move a task there when the agent starts on it, with `proof-of-done move POD-1 in-progress`.
+To keep Claude Code from stopping while a criterion has no evidence, add a Stop hook to `.claude/settings.json`. It holds only tasks in progress, so move a task there when the agent starts on it, with `untilproven move POD-1 in-progress`.
 
 ```json
 {
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "proof-of-done gate --in-progress --hook" }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "untilproven gate --in-progress --hook" }] }]
   }
 }
 ```
 
-In a pipeline, `proof-of-done gate --closed` fails the build when a task was closed without proof. [docs/local.md](docs/local.md) has every command, and what the command line cannot promise. Nobody has measured yet whether the Stop hook cuts false dones; [Earlier work](#earlier-work) says why to doubt it until someone does.
+In a pipeline, `untilproven gate --closed` fails the build when a task was closed without proof. [docs/local.md](docs/local.md) has every command, and what the command line cannot promise. Nobody has measured yet whether the Stop hook cuts false dones; [Earlier work](#earlier-work) says why to doubt it until someone does.
 
 ## In Jira
 
 The same rules run as a Jira app, an entry for Atlassian Codegeist 2026. The app puts the contract on the work item and can refuse the move to Done. [See it in a minute](#see-it-in-a-minute) installs it and walks through a sample work item.
 
-![The Proof of Done panel on a Jira work item. It shows the app's sample data: one of three criteria is proven, and two pieces of evidence wait for a review.](docs/images/issue-panel.png)
+![The UntilProven panel on a Jira work item. It shows the app's sample data: one of three criteria is proven, and two pieces of evidence wait for a review.](docs/images/issue-panel.png)
 
 ## The moment it is built for
 
@@ -65,7 +65,7 @@ The app holds the records, compares them and answers the gate. The pipeline repo
 You need a Jira site where you are an admin, with one software project.
 
 1. **Install the app.** Open the [Jira installation link](https://developer.atlassian.com/console/install/8c9b1b0d-9480-40dc-b852-5f17375dd7fd?signature=AYABeEYWu3yr5%2BLiKIhSzjmq%2B3kAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBj8uD5m4sP3GEHsbhV4Sm6AAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJJ7VZsChuqOdDYx2QIBEIA7SiFRotqLFc3F7WMti7yPQEePEd8yasqeY%2F76yeNt%2BqQXbCLOdAHbSRSnLE869mLme%2FE02lC6B7skUWsAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGgLv7BtdrmpqLOAO3g7xTMAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMFKa%2FHKZkEseyFQ7MAgEQgDukqMkNoERpljBoH1TYDRda1AmWt685CYGO7tknj65oQoVt0H2EPPnM0M7qk0zhrSJRy%2BV1%2BaQ4ougLiQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAUljm0EVTj78i5lgSBg6iEUAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzqwBW0pXegnfCxsOUCARCAOy2IRDtMGm4454h0eroQTTieKL%2BSzzplUlQW56W8mzhANLmfYwMAI2XuH%2F6hNJSvqfzPwoCfQdiTWsh3AgAAAAAMAAAQAAAAAAAAAAAAAAAAAL%2BWDRtFKeG5S%2FN93sf7m9j%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIV0gN7s437QzgRd2eq%2Bj2enn21%2BOnYSKat8QYyT2jEP685gMJ0Ap3QCy2lGpahQFQMxZU8GxXaWOXxIx8vYGUq%2FgM%3D&product=jira) and pick your site, or deploy your own copy as described under [Development](#development).
-2. **Run the guided sample.** Open the project, choose Proof of Done in the row of tabs under its name, and press Start the one-minute run. Five more presses walk through the moment above on one sample work item. After each step the card shows what the done gate answers. It needs no repository, no pipeline and no agent. Who sent each record is simulated, and each record says it is sample data.
+2. **Run the guided sample.** Open the project, choose UntilProven in the row of tabs under its name, and press Start the one-minute run. Five more presses walk through the moment above on one sample work item. After each step the card shows what the done gate answers. It needs no repository, no pipeline and no agent. Who sent each record is simulated, and each record says it is sample data.
 3. **Try to close it.** Add the validator as described under [Block the transition itself](#block-the-transition-itself). Stop the guided run after the fifth press, "The agent pushes one more commit", and move its work item to Done. Jira refuses and says that the proof is about an earlier commit.
 
 [Try it in five minutes](#try-it-in-five-minutes) has the full tour, with your own work items.
@@ -121,12 +121,12 @@ It is built for teams that hand Jira work to AI coding agents. The agent reads t
 You need a Jira site where you are an admin, with one software project. Only step 7 needs Rovo. Jira's navigation now calls a project a space. The app and this page say project.
 
 1. **Install the app.** Open the [Jira installation link](https://developer.atlassian.com/console/install/8c9b1b0d-9480-40dc-b852-5f17375dd7fd?signature=AYABeEYWu3yr5%2BLiKIhSzjmq%2B3kAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBj8uD5m4sP3GEHsbhV4Sm6AAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJJ7VZsChuqOdDYx2QIBEIA7SiFRotqLFc3F7WMti7yPQEePEd8yasqeY%2F76yeNt%2BqQXbCLOdAHbSRSnLE869mLme%2FE02lC6B7skUWsAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgGgLv7BtdrmpqLOAO3g7xTMAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMFKa%2FHKZkEseyFQ7MAgEQgDukqMkNoERpljBoH1TYDRda1AmWt685CYGO7tknj65oQoVt0H2EPPnM0M7qk0zhrSJRy%2BV1%2BaQ4ougLiQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAUljm0EVTj78i5lgSBg6iEUAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzqwBW0pXegnfCxsOUCARCAOy2IRDtMGm4454h0eroQTTieKL%2BSzzplUlQW56W8mzhANLmfYwMAI2XuH%2F6hNJSvqfzPwoCfQdiTWsh3AgAAAAAMAAAQAAAAAAAAAAAAAAAAAL%2BWDRtFKeG5S%2FN93sf7m9j%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIV0gN7s437QzgRd2eq%2Bj2enn21%2BOnYSKat8QYyT2jEP685gMJ0Ap3QCy2lGpahQFQMxZU8GxXaWOXxIx8vYGUq%2FgM%3D&product=jira) and pick your site, or deploy your own copy as described under [Development](#development). The app asks for Teamwork Graph scopes, and Atlassian's documentation says an organization admin has to grant those. On a site you created yourself, you are one.
-2. **Watch a false "done" get caught.** Open the project and choose Proof of Done in the row of tabs under its name. When the row is full, Jira keeps it under More. Press Start the one-minute run and then Next five times. The app creates one sample work item with a contract of one criterion. A coding agent says its tests pass, the pipeline reports the same commit as failing and the app turns the claim away, a fix passes, one more commit makes that proof stale, and the pipeline's run of the new commit proves it again. After each step the card shows what the done gate answers. The contract, the claim and the pipeline's results go through the same code as real ones. Who sent them is simulated, and each record says it is sample data. It needs no repository, no pipeline and no agent. Remove the sample deletes it.
+2. **Watch a false "done" get caught.** Open the project and choose UntilProven in the row of tabs under its name. When the row is full, Jira keeps it under More. Press Start the one-minute run and then Next five times. The app creates one sample work item with a contract of one criterion. A coding agent says its tests pass, the pipeline reports the same commit as failing and the app turns the claim away, a fix passes, one more commit makes that proof stale, and the pipeline's run of the new commit proves it again. After each step the card shows what the done gate answers. The contract, the claim and the pipeline's results go through the same code as real ones. Who sent them is simulated, and each record says it is sample data. It needs no repository, no pipeline and no agent. Remove the sample deletes it.
 3. **Load the sample.** On the same page, press Load sample data. The app creates five work items labelled `proof-of-done-sample`. One is closed and proven, one is closed without proof, two are in progress, and one has no contract yet. On a project with no other recent work the page counts one work item closed without proof, and one closed with proof against five that were opened.
-4. **Review evidence.** Open "Sample: Export the audit log as CSV" and add the Proof of Done panel from the work item's apps button. Two pieces of evidence wait for a check. Press Review on one, read what it states and what the checks found, and accept or reject it with a reason.
+4. **Review evidence.** Open "Sample: Export the audit log as CSV" and add the UntilProven panel from the work item's apps button. Two pieces of evidence wait for a check. Press Review on one, read what it states and what the checks found, and accept or reject it with a reason.
 5. **Start a contract of your own.** Open any other work item and add the panel. If the description has a list under a heading such as "Acceptance criteria", the panel offers those criteria and one click creates the contract. If not, type the first criterion and press Add criterion. Jira asks you to allow access the first time, because the app acts as you.
 6. **Add evidence by hand.** Press Add evidence on a criterion and choose Test run. Enter a run with two failed tests, and the app turns it away with the reason. Set the failures to zero and it is stored.
-7. **Get a verdict.** Evidence you typed yourself needs a second reader. Press Ask Proof Verifier to hand it to the app's Rovo agent. Rovo lists the verdicts the agent wants to record, and you confirm them. After you press Ask Proof Verifier, the panel looks again every eight seconds for five minutes, so each verdict shows up there with the agent's reasoning. On a site without Rovo, or to work as a team of one, open the Settings tab of the project's Proof of Done page and turn off "Evidence has to be accepted by someone other than the person who entered it".
+7. **Get a verdict.** Evidence you typed yourself needs a second reader. Press Ask Proof Verifier to hand it to the app's Rovo agent. Rovo lists the verdicts the agent wants to record, and you confirm them. After you press Ask Proof Verifier, the panel looks again every eight seconds for five minutes, so each verdict shows up there with the agent's reasoning. On a site without Rovo, or to work as a team of one, open the Settings tab of the project's UntilProven page and turn off "Evidence has to be accepted by someone other than the person who entered it".
 8. **Close something without proof.** Move a work item with an unproven contract to Done. The app comments on it within a few seconds and says what is missing. Jira allows itself up to three minutes to deliver the change. To have the work item moved back instead, change "When a work item is closed without proof" in the settings.
 9. **Search by proof.** Run `statusCategory = Done AND proofState != proven` in the work item search.
 
@@ -138,13 +138,13 @@ The comment and the move back happen after the work item was closed. To stop the
 
 1. Open the workflow editor of the project.
 2. Select the transition into your done status and add a validator. A team-managed project calls it a rule.
-3. Choose "Proof of Done is complete" and publish the workflow.
+3. Choose "UntilProven is complete" and publish the workflow.
 
-Jira then refuses the transition and shows what is missing, for example "Proof of Done: 5 of 5 criteria are not proven (5 with no evidence). Add or review evidence in the Proof of Done panel."
+Jira then refuses the transition and shows what is missing, for example "UntilProven: 5 of 5 criteria are not proven (5 with no evidence). Add or review evidence in the UntilProven panel."
 
 The validator also refuses when it could not check: Jira or the app's storage did not answer, or the app may not read the work item. The message says which. A project can choose to let such a transition through instead, under "When the validator cannot check a work item" in the settings. If the app cannot read that setting either, it refuses.
 
-Someone who administers the project can let one work item through from its Proof of Done panel, with a reason. That holds for 30 minutes, the reason is kept in the history and in a comment, and the work item still counts as not proven. If the panel does not load either, a Jira admin can take the validator off the transition.
+Someone who administers the project can let one work item through from its UntilProven panel, with a reason. That holds for 30 minutes, the reason is kept in the history and in a comment, and the work item still counts as not proven. If the panel does not load either, a Jira admin can take the validator off the transition.
 
 Remove the validator from every workflow before you uninstall the app. A validator that is left behind blocks its transition.
 
@@ -162,7 +162,7 @@ Rovo shows the verdicts in a card first, each with a checkbox. The agent records
 
 Evidence that an agent or a person submits is their own word. A test run they report says what they say it says. The one source they cannot write is the project's pipeline, so the app lets the pipeline report for itself.
 
-1. A project admin opens the Settings tab of the project's Proof of Done page, presses Set up the pipeline, then Create a key. The key is shown once. Store it as a secret in the pipeline.
+1. A project admin opens the Settings tab of the project's UntilProven page, presses Set up the pipeline, then Create a key. The key is shown once. Store it as a secret in the pipeline.
 2. Add the step the page shows to the pipeline. It posts the result of the job, the commit, the repository, the workflow and the run to the address on the page. The work item key comes from the branch name, so name the branch after the work item, for example `ABC-12-export`.
 3. The app stores the result as evidence from the pipeline, on the criterion that asks for a test run or a build. A criterion that takes any evidence counts too when its wording asks for one, such as "All unit tests pass".
 
@@ -196,16 +196,16 @@ The note is advice for the reviewer. It never accepts or rejects, and the done g
 
 The app's MCP server has five tools: `get-context-pack`, `get-done-contract`, `start-done-contract`, `submit-evidence` and `list-unproven-work`. An agent can start a contract only from criteria that are already written down, and it cannot record a verdict, so it cannot accept its own work. `get-context-pack` also lists the pull requests, builds and deployments Jira links to the work item. Access from outside Atlassian is off until an admin turns it on.
 
-1. A site admin opens Atlassian Administration, then Apps, Sites, the site, Connected apps, Proof of Done, and turns on its tools.
-2. Each person who will use an agent opens the Proof of Done panel on any work item once and chooses Allow access. The tools act as that person, so Jira decides what the agent may see and change.
+1. A site admin opens Atlassian Administration, then Apps, Sites, the site, Connected apps, UntilProven, and turns on its tools.
+2. Each person who will use an agent opens the UntilProven panel on any work item once and chooses Allow access. The tools act as that person, so Jira decides what the agent may see and change.
 3. Connect the agent to `https://mcp.atlassian.com/forge/<app id>`. The shared build has the id `8c9b1b0d-9480-40dc-b852-5f17375dd7fd`, and the Marketplace build has `8e9618ee-0af4-4f2a-95af-436f5d28f0b9`. A copy you deployed yourself has its own, at the end of `app.id` in `manifest.yml`. In Claude Code:
 
    ```
-   claude mcp add --transport http proof-of-done https://mcp.atlassian.com/forge/8c9b1b0d-9480-40dc-b852-5f17375dd7fd
+   claude mcp add --transport http untilproven https://mcp.atlassian.com/forge/8c9b1b0d-9480-40dc-b852-5f17375dd7fd
    ```
 
    Then run `/mcp` and sign in.
-4. Give the agent the skill in [skills/proof-of-done](skills/proof-of-done/SKILL.md). It teaches the loop: read the contract first, submit evidence for each criterion, and say "done" only when `get-done-contract` reports every criterion as proven. For Claude Code, copy the folder into `~/.claude/skills/`.
+4. Give the agent the skill in [skills/untilproven](skills/untilproven/SKILL.md). It teaches the loop: read the contract first, submit evidence for each criterion, and say "done" only when `get-done-contract` reports every criterion as proven. For Claude Code, copy the folder into `~/.claude/skills/`.
 
 ### What it stores and what it may do
 
@@ -217,7 +217,7 @@ The app's MCP server has five tools: `get-context-pack`, `get-done-contract`, `s
 
 ## What the demo prints
 
-`npx @alikestocode/proof-of-done demo` holds a contract with two criteria in memory. An agent reports done five times, and the gate answers each time. It passes only after a reviewer has accepted the evidence:
+`npx untilproven demo` holds a contract with two criteria in memory. An agent reports done five times, and the gate answers each time. It passes only after a reviewer has accepted the evidence:
 
 ```
 Done contract for DEMO-1
@@ -256,7 +256,7 @@ The code is [src/local/demo.ts](src/local/demo.ts). It calls the same functions 
 | Services: contracts, the done gate and the tools for agents | [src/services/](src/services/) | Built. They reach Jira, the store and the Teamwork Graph through three interfaces, so they also import nothing from Forge. The same test enforces it |
 | Jira adapter: the Forge app | [manifest.yml](manifest.yml), `src/frontend/`, `src/resolvers/`, `src/actions/`, `src/triggers/`, `src/store/`, `src/jira/`, `src/graph/`, [rovo/](rovo/) | Built. The Codegeist 2026 entry |
 | Local adapter: the guard without Jira | [src/local/](src/local/), described in [docs/local.md](docs/local.md) | Built. Task files, a file store, a command line for people, a gate for harnesses and pipelines |
-| The agent's side of the guard | An MCP server with five tools, none of which records a verdict, and the open skill in [skills/proof-of-done/](skills/proof-of-done/SKILL.md) | Built. Atlassian serves it for the Jira app, and `proof-of-done mcp` serves it locally |
+| The agent's side of the guard | An MCP server with five tools, none of which records a verdict, and the open skill in [skills/untilproven/](skills/untilproven/SKILL.md) | Built. Atlassian serves it for the Jira app, and `untilproven mcp` serves it locally |
 | Starter skeleton | `marrow`, a repository of its own | In progress, not public yet |
 
 The core and the two adapters share one folder tree and one package. [docs/design.md](docs/design.md) has the rules of proof and the decisions behind them.
@@ -270,7 +270,7 @@ Nothing in this list exists today.
 
 ## Earlier work
 
-Proof of Done was not the first project to treat an agent's "done" as a claim that needs evidence. These four came earlier, and they are worth reading.
+UntilProven was not the first project to treat an agent's "done" as a claim that needs evidence. These four came earlier, and they are worth reading.
 
 | Work | What it does |
 | --- | --- |
@@ -282,7 +282,7 @@ Proof of Done was not the first project to treat an agent's "done" as a claim th
 
 **What is the same.** The agent's report counts for nothing by itself. The work has to show evidence, something other than the worker judges it, and a gate holds the work until then. The critic in the third paper and the review rounds in Proof-or-Stop are the same idea as the verdict from someone else here.
 
-**What Proof of Done does differently.**
+**What UntilProven does differently.**
 
 - **People write the done contract.** An agent can start a contract only from criteria that are already written down, and cannot add its own. In Proof-or-Stop the agent writes the story and its checklist from a request. The two studies take the task and its tests as given.
 - **A person holds the verdict.** A person accepts or rejects each piece of evidence, or confirms the verdicts of the reviewing agent. A verdict from whoever submitted the evidence does not prove a criterion, unless the project turns that rule off. The agent's tool server has no tool that records a verdict. In Proof-or-Stop the reviewers are agents on separate hosts, a person comes in when the loop escalates, and the merge stays a human decision.
@@ -290,11 +290,11 @@ Proof of Done was not the first project to treat an agent's "done" as a claim th
 - **The contract is not only about code.** A criterion can ask for a document or a person's attestation, not only for a test run, a build or a pull request.
 - **It also runs without Jira,** as a command line over a folder of task files, with a gate for a harness or a pipeline.
 
-**What the earlier work does that Proof of Done does not.**
+**What the earlier work does that UntilProven does not.**
 
-- **Evidence is bound to a commit only through the pipeline.** When a project's pipeline reports its results, proof of an earlier commit stops counting. Without a pipeline key, evidence is what its submitter says, and it does not go stale. Proof of Done does not sign evidence, does not hash the source tree and does not run the tests itself. Proof-or-Stop does all three, and Truthgate shows how an agent can pass tests without doing the work.
+- **Evidence is bound to a commit only through the pipeline.** When a project's pipeline reports its results, proof of an earlier commit stops counting. Without a pipeline key, evidence is what its submitter says, and it does not go stale. UntilProven does not sign evidence, does not hash the source tree and does not run the tests itself. Proof-or-Stop does all three, and Truthgate shows how an agent can pass tests without doing the work.
 - **The measurements are small and not flattering.** [benchmark/](benchmark/REPORT.md) has 150 runs on 30 small tasks, and [control-eval/](control-eval/README.md) has 140. Both were run by the author on one machine before the pipeline results existed, and neither has been repeated by anyone else. Proof-or-Stop, Truthgate and the harness study report larger studies.
-- **The Stop hook is untested.** `proof-of-done gate --hook` holds an agent from a recorded state, not by asking it again as overclaim's hook does. Nobody has measured whether that works better, and overclaim's result is a reason to doubt it until someone does.
+- **The Stop hook is untested.** `untilproven gate --hook` holds an agent from a recorded state, not by asking it again as overclaim's hook does. Nobody has measured whether that works better, and overclaim's result is a reason to doubt it until someone does.
 
 ## Development
 
@@ -343,7 +343,7 @@ The Teamwork Graph does not always answer on the development site. On 23 Nov 202
 | `src/resolvers/`, `src/actions/`, `src/triggers/` | The backend of the pages, the nine tools, and the gate, validator and cleanup |
 | `src/frontend/` | The issue panel, the project page and the settings page, in UI Kit |
 | `rovo/` | The Proof Verifier's prompt and its three skills |
-| `skills/proof-of-done/` | The open skill for coding agents |
+| `skills/untilproven/` | The open skill for coding agents |
 | `scripts/` | The deploy step for the Marketplace registration |
 | `test/` | Unit tests and page tests |
 | `src/local/` | The local adapter: task files, the file store, the command line and the stdio tool server |

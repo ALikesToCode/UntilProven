@@ -140,7 +140,7 @@ export const SettingsForm = ({ view, onSaved }: Props) => {
           onChange={(event) => change({ gateMode: String(event.target.value) as GateMode })}
         />
         <HelperMessage>
-          This reacts a moment after the work item is closed. To stop the close itself, add the "Proof of Done is complete" validator
+          This reacts a moment after the work item is closed. To stop the close itself, add the "UntilProven is complete" validator
           to the transition in the workflow editor. The validator works unless this is set to do nothing.
         </HelperMessage>
       </Stack>
@@ -159,7 +159,7 @@ export const SettingsForm = ({ view, onSaved }: Props) => {
         <HelperMessage>
           This is for a transition that carries the validator, at a moment when Jira or the app's storage does not answer, or when the
           app may not read the work item. If the app cannot read this setting either, it refuses. Someone who administers the project
-          can let one work item through from its Proof of Done panel for {PASS_MINUTES} minutes, with a reason that is kept. If the
+          can let one work item through from its UntilProven panel for {PASS_MINUTES} minutes, with a reason that is kept. If the
           panel does not load either, a Jira admin can take the validator off the transition.
         </HelperMessage>
       </Stack>

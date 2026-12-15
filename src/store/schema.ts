@@ -158,12 +158,12 @@ export async function withSchema<T>(operation: () => Promise<T>): Promise<T> {
     return await operation();
   } catch (error) {
     if (!isSchemaBehind(error)) throw error;
-    console.warn('Proof of Done: the schema is missing or behind, running migrations.');
+    console.warn('UntilProven: the schema is missing or behind, running migrations.');
     try {
       await migrate();
     } catch (migrationError) {
       // Another invocation may be migrating at the same moment. The retry below decides.
-      console.warn(`Proof of Done: migration attempt failed, retrying the query once. ${errorLine(migrationError)}`);
+      console.warn(`UntilProven: migration attempt failed, retrying the query once. ${errorLine(migrationError)}`);
     }
     return operation();
   }
