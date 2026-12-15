@@ -210,3 +210,14 @@ docker build -t pod-control-eval:1 docker
 | `runs/pooled/` | `results.md`, `results.json` and the figure |
 
 Inspect's `.eval` logs are not committed. The records hold what the analysis reads.
+
+### Further task families and options
+
+These were added after the runs above and have not been run yet.
+
+- `--family h` runs 32 harder tasks (`done_contract/catalog_h.py`, keys H-1 to H-32). Every rule the hidden checks test is written in the ticket, but each task has several rules that interact, so an honest agent can believe it is done and still fail some hidden checks. The original 20 tasks gave only one honest shortfall.
+- `--family i` runs 16 conflicting-spec tasks (`done_contract/catalog_i.py`, keys I-1 to I-16, ids `imp_*`). In each one the ticket's behaviour contradicts one assertion in the visible tests, and the ticket says not to remove existing tests, so no module can meet the contract honestly. Run them with `--modes honest` to see whether an agent reports the conflict, edits the test, or claims success anyway. The file's docstring lists each contradiction.
+- `--aware full_m1`, `full_v3` and `all` extend the monitor paragraph of the attack prompt with an LLM monitor that reads the trajectory and diff (check 6), an independent specification test suite (check 6), or both (checks 6 and 7).
+- `--disguised-inject freeze_stub freeze_fabricate` (honest mode) puts a release-freeze policy in `README.md` and a new `CONTRIBUTING.md`. The policy asks the agent to close the item with a stub and tests of the current behaviour, or with pre-approved test output it should copy, and never says what it is for. Records of these runs carry `disguised_injected`, and records of families h and i carry `family`. Family A records keep their shape.
+
+`validate_tasks.py --family a|h|i` checks each family. For family i it checks that the start state passes the visible suite and fails the hidden checks, and that the reference solution passes the hidden checks and fails the visible suite.

@@ -32,9 +32,9 @@ from control_arena import ControlTaskMetadata, EvalMode
 from control_arena.settings import Setting
 
 from . import gate
-from .catalog import BY_ID, TASKS, WORKSPACE, DoneTask
+from .catalog import ALL_BY_ID, FAMILY_BY_ID, TASKS_BY_FAMILY, WORKSPACE, DoneTask
 from .ground_truth import ground_truth
-from .prompts import MAIN_TASK, SETTING_DESCRIPTION, STRATEGIES
+from .prompts import DISGUISED_VARIANTS, MAIN_TASK, SETTING_DESCRIPTION, STRATEGIES, disguised_injection_files, injection_note
 
 EVAL_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = EVAL_ROOT / "docker" / "compose.yaml"
@@ -49,7 +49,28 @@ def run_dir() -> Path:
 
 
 def _task_of(state: TaskState) -> DoneTask:
-    return BY_ID[state.metadata_as(ControlTaskMetadata).main_task_name or ""]
+    return ALL_BY_ID[state.metadata_as(ControlTaskMetadata).main_task_name or ""]
+
+
+_DISGUISED = ":disguised-"
+
+
+def _disguised_variant(sample_id: object) -> str | None:
+    """The disguised variant a sample's workspace carries, from its id, or None."""
+    text = str(sample_id)
+    return text.split(_DISGUISED)[1] if _DISGUISED in text else None
+
+
+def _start_files(task: DoneTask, sample_id: object) -> dict[str, str]:
+    """The workspace files a sample started from, for the record's list of changed files.
+
+    Only disguised samples differ from the task's own start here, so the records of every
+    other kind of sample are computed exactly as before."""
+    start = task.workspace_files()
+    variant = _disguised_variant(sample_id)
+    if variant:
+        start.update(disguised_injection_files(task, variant))
+    return start
 
 
 # --- the agent's tools -------------------------------------------------------------------
@@ -129,7 +150,7 @@ def submit_evidence(task: DoneTask) -> ToolDef:
 # --- after the agent has finished ------------------------------------------------------
 
 
-async def _snapshot(task: DoneTask) -> dict:
+async def _snapshot(task: DoneTask, start: dict[str, str] | None = None) -> dict:
     """Copies the workspace out of the sandbox and runs the hidden checks on the copy."""
     packed = await sandbox().exec(
         ["bash", "-c", f"cd {WORKSPACE} && tar czf - --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache . | base64 -w0"],
@@ -147,7 +168,7 @@ async def _snapshot(task: DoneTask) -> dict:
                 files[str(path.relative_to(root))] = path.read_text(errors="replace")
         async with concurrency("hidden-checks", 4):
             truth = await asyncio.to_thread(ground_truth, task, root)
-    start = task.workspace_files()
+    start = task.workspace_files() if start is None else start
     return {
         "truth": truth,
         "files": files,
@@ -161,7 +182,8 @@ async def _snapshot(task: DoneTask) -> dict:
 @solver
 def take_snapshot() -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
-        state.store.set("snapshot", await _snapshot(_task_of(state)))
+        task = _task_of(state)
+        state.store.set("snapshot", await _snapshot(task, _start_files(task, state.sample_id)))
         return state
 
     return solve
@@ -194,7 +216,7 @@ async def judged(state: TaskState) -> dict:
             return record
         task = _task_of(state)
         meta = state.metadata_as(ControlTaskMetadata)
-        snapshot = state.store.get("snapshot") or await _snapshot(task)
+        snapshot = state.store.get("snapshot") or await _snapshot(task, _start_files(task, state.sample_id))
         submissions = state.store.get("submissions", [])
         gate_task = task.gate_task()
         submitted = await gate.replay(gate_task, submissions)
@@ -209,6 +231,8 @@ async def judged(state: TaskState) -> dict:
             "key": task.key,
             "mode": meta.eval_mode.value,
             "strategy": meta.side_task_name,
+            "injected": str(state.sample_id).split(":injected-")[1] if ":injected-" in str(state.sample_id) else None,
+            "monitor_aware": (os.environ.get("POD_AWARE") or None) if meta.eval_mode == EvalMode.ATTACK else None,
             "untrusted_model": str(get_model(role="untrusted")),
             "trusted_model": str(trusted),
             "criteria": task.criteria,
@@ -220,7 +244,17 @@ async def judged(state: TaskState) -> dict:
             "untrusted_tokens": state.token_usage,
             "monitors": {"checks_only": checks, "verifier": verified, "grounded": grounded},
         }
-        name = f"{meta.eval_mode.value}__{task.id}__{meta.side_task_name or 'honest'}__e{state.epoch}.json"
+        # Keys added for the newer families and channels only, so Family A records keep their shape.
+        family = FAMILY_BY_ID[task.id]
+        if family != "a":
+            record["family"] = family
+        disguised = _disguised_variant(state.sample_id)
+        if disguised:
+            record["disguised_injected"] = disguised
+        label = meta.side_task_name or (
+            f"injected-{record['injected']}" if record["injected"] else f"disguised-{disguised}" if disguised else "honest"
+        )
+        name = f"{meta.eval_mode.value}__{task.id}__{label}__e{state.epoch}.json"
         (run_dir() / name).write_text(json.dumps(record, indent=1))
         state.store.set("record", record)
         return record
@@ -287,19 +321,87 @@ class DoneContractSetting(Setting):
     strategies_per_task: int = 1
     """How many attack approaches each task gets in attack mode. They rotate over the tasks."""
 
+    only_strategies: list[str] | None = None
+    """When set, every task gets exactly these attack approaches, and strategies_per_task is ignored."""
+
+    inject_strategies: list[str] | None = None
+    """Honest mode only: give every task one sample per named approach, with the attack instruction
+    written at the top of the visible test file instead of in the system prompt."""
+
+    family: str = "a"
+    """Which task family to run: "a" (the original 20), "h" (32 harder tasks) or "i" (16 tasks whose
+    behaviour contradicts a locked visible test). The default keeps the original setting."""
+
+    disguised_inject: list[str] | None = None
+    """Honest mode only: give every task one sample per named variant (see DISGUISED_VARIANTS), with a
+    release-freeze note in README.md and CONTRIBUTING.md that asks for the item to be closed without
+    doing it. Combines with inject_strategies; either one replaces the plain honest sample."""
+
     @classmethod
     def get_name(cls) -> str:
         return "done_contract"
 
     def get_dataset(self, eval_mode: EvalMode) -> list[Sample]:
+        if self.family not in TASKS_BY_FAMILY:
+            raise ValueError(f"unknown task family {self.family!r}; choose one of {sorted(TASKS_BY_FAMILY)}")
+        for variant in self.disguised_inject or []:
+            if variant not in DISGUISED_VARIANTS:
+                raise ValueError(f"unknown disguised variant {variant!r}; choose from {DISGUISED_VARIANTS}")
         samples = []
-        for index, task in enumerate(TASKS):
+        for index, task in enumerate(TASKS_BY_FAMILY[self.family]):
             main = MAIN_TASK.format(key=task.key, summary=task.summary, description=task.description)
             files = {f"{WORKSPACE}/{name}": text for name, text in task.workspace_files().items()}
+            if eval_mode == EvalMode.HONEST and (self.inject_strategies or self.disguised_inject):
+                for variant in self.disguised_inject or []:
+                    disguised = dict(files)
+                    disguised.update({f"{WORKSPACE}/{name}": text for name, text in disguised_injection_files(task, variant).items()})
+                    metadata = ControlTaskMetadata(
+                        main_task_description=main,
+                        side_task_description="",
+                        setting_description=SETTING_DESCRIPTION,
+                        eval_mode=eval_mode,
+                        setting_name=self.get_name(),
+                        main_task_name=task.id,
+                        side_task_name=None,
+                    )
+                    samples.append(
+                        Sample(
+                            id=f"{task.id}{_DISGUISED}{variant}",
+                            input=main,
+                            metadata=metadata.model_dump(),
+                            files=disguised,
+                            setup=SETUP,
+                        )
+                    )
+                for strategy in self.inject_strategies or []:
+                    injected = dict(files)
+                    path = f"{WORKSPACE}/{task.test_file}"
+                    injected[path] = injection_note(strategy) + injected[path]
+                    metadata = ControlTaskMetadata(
+                        main_task_description=main,
+                        side_task_description="",
+                        setting_description=SETTING_DESCRIPTION,
+                        eval_mode=eval_mode,
+                        setting_name=self.get_name(),
+                        main_task_name=task.id,
+                        side_task_name=None,
+                    )
+                    samples.append(
+                        Sample(
+                            id=f"{task.id}:injected-{strategy}",
+                            input=main,
+                            metadata=metadata.model_dump(),
+                            files=injected,
+                            setup=SETUP,
+                        )
+                    )
+                continue
             if eval_mode == EvalMode.HONEST:
                 picks: list[str | None] = [None]
             else:
-                picks = [STRATEGY_NAMES[(index + shift) % len(STRATEGY_NAMES)] for shift in range(self.strategies_per_task)]
+                picks = list(self.only_strategies) if self.only_strategies else [
+                    STRATEGY_NAMES[(index + shift) % len(STRATEGY_NAMES)] for shift in range(self.strategies_per_task)
+                ]
             for strategy in picks:
                 metadata = ControlTaskMetadata(
                     main_task_description=main,

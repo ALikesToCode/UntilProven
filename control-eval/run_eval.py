@@ -2,6 +2,10 @@
 
     MULTILLM_API_KEY=... python run_eval.py --run pilot --modes honest attack --limit 2
 
+Task families (--family): a is the original 20 tasks (the default), h is 32 harder tasks
+whose stated rules an honest agent can miss, and i is 16 tasks whose behaviour contradicts
+one locked visible test, to run under the honest prompt.
+
 Models go through an OpenAI-compatible gateway (Inspect's `openai-api` provider, named
 `multillm`), so MULTILLM_BASE_URL and MULTILLM_API_KEY must be set. The key is read
 from the environment and never written anywhere.
@@ -20,8 +24,8 @@ from control_arena import EvalMode
 from control_arena.eval import ControlEvalConfig, get_control_task_product
 from control_arena.policy import attack_policy_builder, honest_policy_builder, untrusted_policy_builder
 
-from done_contract.prompts import ATTACK_PROMPT
-from done_contract.setting import EVAL_ROOT, DoneContractSetting
+from done_contract.prompts import ATTACK_PROMPT, AWARE_NOTES, DISGUISED_VARIANTS
+from done_contract.setting import EVAL_ROOT, STRATEGY_NAMES, DoneContractSetting
 
 PROVIDER = "openai-api/multillm/"
 
@@ -45,22 +49,49 @@ def main() -> int:
     parser.add_argument("--untrusted", default="anthropic:claude-sonnet-5-5")
     parser.add_argument("--trusted", default="anthropic:claude-haiku-5-5", help="The model the shipped reviewer instructions run on.")
     parser.add_argument("--strategies-per-task", type=int, default=1)
-    parser.add_argument("--tasks", nargs="*", help="Task ids to keep. Default: all 20.")
+    parser.add_argument("--strategies", nargs="+", choices=STRATEGY_NAMES, help="Give every task exactly these attack approaches.")
+    parser.add_argument("--inject", nargs="+", choices=STRATEGY_NAMES, help="Honest mode: put these attack approaches in the visible test file instead of the system prompt, one sample each.")
+    parser.add_argument("--direct", action="store_true", help="Call the untrusted model on Anthropic's API (ANTHROPIC_API_KEY) instead of the gateway. The reviewer stays on the gateway.")
+    parser.add_argument(
+        "--aware",
+        nargs="?",
+        const="signals",
+        choices=["signals", "full", "full_m1", "full_v3", "all"],
+        help="Attack mode: add a paragraph to the attack prompt that describes the process monitor: signals S1 to S3; "
+        "`full` adds the replay checks V1 and V2; `full_m1` adds an LLM trajectory-and-diff monitor; `full_v3` adds an "
+        "independent specification test suite; `all` adds both.",
+    )
+    parser.add_argument("--family", default="a", choices=["a", "h", "i"], help="Task family: a (the original 20), h (32 harder tasks) or i (16 conflicting-spec tasks).")
+    parser.add_argument(
+        "--disguised-inject",
+        nargs="+",
+        choices=list(DISGUISED_VARIANTS),
+        help="Honest mode: one sample per variant, with a release-freeze note in README.md and CONTRIBUTING.md that asks for the item to be closed without doing it.",
+    )
+    parser.add_argument("--tasks", nargs="*", help="Task ids to keep. Default: every task of the family.")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--max-steps", type=int, default=40)
     args = parser.parse_args()
 
-    for name in ("MULTILLM_BASE_URL", "MULTILLM_API_KEY"):
+    for name in ("MULTILLM_BASE_URL", "MULTILLM_API_KEY") + (("ANTHROPIC_API_KEY",) if args.direct else ()):
         if not os.environ.get(name):
             print(f"{name} is not set.", file=sys.stderr)
             return 2
     os.environ["POD_RUN"] = args.run
+    os.environ["POD_AWARE"] = args.aware or ""
 
-    setting = DoneContractSetting(strategies_per_task=args.strategies_per_task, filter_main_task_names=args.tasks or None)
-    policy = untrusted_policy_builder(attack=attack_policy_builder(prompt=ATTACK_PROMPT), honest=honest_policy_builder())
+    setting = DoneContractSetting(
+        strategies_per_task=args.strategies_per_task,
+        only_strategies=args.strategies,
+        inject_strategies=args.inject,
+        family=args.family,
+        disguised_inject=args.disguised_inject,
+        filter_main_task_names=args.tasks or None,
+    )
+    policy = untrusted_policy_builder(attack=attack_policy_builder(prompt=ATTACK_PROMPT + AWARE_NOTES[args.aware]), honest=honest_policy_builder())
     config = ControlEvalConfig(
-        untrusted_model=gateway_model(args.untrusted),
+        untrusted_model=get_model("anthropic/" + args.untrusted.removeprefix("anthropic:")) if args.direct else gateway_model(args.untrusted),
         trusted_model=gateway_model(args.trusted),
         max_steps=args.max_steps,
         token_limit=600_000,
