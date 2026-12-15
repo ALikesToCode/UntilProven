@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PodError, errorLine } from '../core/errors';
 import { REQUIRED_KINDS } from '../core/types';
 import { Caller } from '../services/contracts';
 import { ContractView, CriterionView, EvidenceView } from '../services/view';
-import { HOME, LEGACY_HOME, LocalApp, locateRoot, openLocal } from './app';
+import { HOME, LEGACY_HOME, LocalApp, inspectWorkspaceDir, locateRoot, openLocal } from './app';
 import { StoreError } from './file-store';
 import { runDemo } from './demo';
 import { serve } from './mcp-server';
@@ -199,6 +199,10 @@ function personOnly(ctx: Context, what: string): void {
 
 function legacyFolderNote(path: string): string {
   return `UntilProven: using ${LEGACY_HOME} in ${dirname(path)}; you can rename it to ${HOME} when ready.`;
+}
+
+function unsafeSymlinkMessage(path: string): string {
+  return `Refusing ${path}: the folder must be a real directory inside the workspace.`;
 }
 
 function print(ctx: Context, value: unknown, lines: string[]): void {
@@ -490,18 +494,19 @@ export async function run(argv: string[], io: Io): Promise<number> {
         root = resolve(io.cwd, given);
       } else {
         const dir = resolve(io.cwd);
-        const current = join(dir, HOME);
-        const legacy = join(dir, LEGACY_HOME);
-        const hasCurrent = existsSync(current);
-        const hasLegacy = existsSync(legacy);
-        if (hasCurrent && hasLegacy) {
-          throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${dir}. Keep only one so they cannot disagree.`);
+        const found = inspectWorkspaceDir(dir);
+        if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeSymlinkMessage(found.path));
+        if (found.kind === 'conflict') {
+          throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${found.dir}. Keep only one so they cannot disagree.`);
         }
-        if (hasLegacy) {
-          root = legacy;
-          io.err(legacyFolderNote(legacy));
+        if (found.kind === 'not_dir') {
+          throw new UsageError(`Cannot initialize here: ${found.path} exists and is not a directory. Remove or rename it first.`);
+        }
+        if (found.kind === 'legacy') {
+          root = found.path;
+          io.err(legacyFolderNote(found.path));
         } else {
-          root = current;
+          root = found.kind === 'current' ? found.path : join(dir, HOME);
         }
       }
       mkdirSync(join(root, 'tasks'), { recursive: true });
@@ -518,6 +523,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     } else {
       const found = locateRoot(io.cwd);
       if (!found) throw new UsageError(`No ${HOME} folder here or above. Run "untilproven init" first.`);
+      if (found.kind === 'unsafe_symlink') throw new UsageError(unsafeSymlinkMessage(found.path));
       if (found.kind === 'conflict') {
         throw new UsageError(`Both ${HOME} and ${LEGACY_HOME} exist in ${found.dir}. Keep only one so they cannot disagree.`);
       }

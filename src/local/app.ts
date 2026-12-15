@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AgentService } from '../services/agent';
 import { ContractService } from '../services/contracts';
 import { GateService } from '../services/gate';
@@ -24,25 +24,90 @@ export interface LocalApp {
   agent: AgentService;
 }
 
+type EntryState =
+  | { kind: 'missing' }
+  | { kind: 'dir'; path: string }
+  | { kind: 'not_dir'; path: string }
+  | { kind: 'unsafe_symlink'; path: string };
+
+export type DirInspection =
+  | { kind: 'none' }
+  | { kind: 'current'; path: string }
+  | { kind: 'legacy'; path: string }
+  | { kind: 'conflict'; dir: string; current: string; legacy: string }
+  | { kind: 'not_dir'; path: string }
+  | { kind: 'unsafe_symlink'; path: string };
+
 export type FoundRoot =
   | { kind: 'current'; path: string }
   | { kind: 'legacy'; path: string }
-  | { kind: 'conflict'; dir: string; current: string; legacy: string };
+  | { kind: 'conflict'; dir: string; current: string; legacy: string }
+  | { kind: 'unsafe_symlink'; path: string };
+
+/**
+ * Inspects one candidate folder (`dir/name`) without following symlinks outside `dir`.
+ * Real directories and symlinks resolving to a real directory strictly inside `dir` are
+ * accepted; outside, dangling, self, or non-directory symlinks are refused.
+ */
+function inspectEntry(dir: string, name: string): EntryState {
+  const candidate = join(dir, name);
+  let linkStat;
+  try {
+    linkStat = lstatSync(candidate);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing' };
+    throw error;
+  }
+  if (linkStat.isDirectory()) return { kind: 'dir', path: candidate };
+  if (!linkStat.isSymbolicLink()) return { kind: 'not_dir', path: candidate };
+
+  let parentReal: string;
+  let targetReal: string;
+  try {
+    parentReal = realpathSync(dir);
+    targetReal = realpathSync(candidate);
+  } catch {
+    return { kind: 'unsafe_symlink', path: candidate };
+  }
+  const rel = relative(parentReal, targetReal);
+  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  if (!inside) return { kind: 'unsafe_symlink', path: candidate };
+  try {
+    return statSync(targetReal).isDirectory() ? { kind: 'dir', path: candidate } : { kind: 'unsafe_symlink', path: candidate };
+  } catch {
+    return { kind: 'unsafe_symlink', path: candidate };
+  }
+}
+
+/** Inspects `dir` for `.untilproven` and `.proof-of-done` with one shared set of rules. */
+export function inspectWorkspaceDir(dir: string): DirInspection {
+  const resolved = resolve(dir);
+  const current = inspectEntry(resolved, HOME);
+  const legacy = inspectEntry(resolved, LEGACY_HOME);
+
+  if (current.kind === 'unsafe_symlink') return current;
+  if (legacy.kind === 'unsafe_symlink') return legacy;
+  if (current.kind === 'dir' && legacy.kind === 'dir') {
+    return { kind: 'conflict', dir: resolved, current: current.path, legacy: legacy.path };
+  }
+  if (current.kind === 'dir') return { kind: 'current', path: current.path };
+  if (legacy.kind === 'dir') return { kind: 'legacy', path: legacy.path };
+  if (current.kind === 'not_dir') return current;
+  if (legacy.kind === 'not_dir') return legacy;
+  return { kind: 'none' };
+}
 
 /**
  * The nearest `.untilproven` folder at or above `from`, or `.proof-of-done` when
- * only the old name exists. Reports a conflict if both folders sit in the same directory.
+ * only the old name exists. Reports a conflict if both folders sit in the same directory,
+ * refuses symlinks outside their parent directory or dangling symlinks, and skips regular files.
  */
 export function locateRoot(from: string): FoundRoot | null {
   let dir = resolve(from);
   for (;;) {
-    const current = join(dir, HOME);
-    const legacy = join(dir, LEGACY_HOME);
-    const hasCurrent = existsSync(current);
-    const hasLegacy = existsSync(legacy);
-    if (hasCurrent && hasLegacy) return { kind: 'conflict', dir, current, legacy };
-    if (hasCurrent) return { kind: 'current', path: current };
-    if (hasLegacy) return { kind: 'legacy', path: legacy };
+    const found = inspectWorkspaceDir(dir);
+    if (found.kind !== 'none' && found.kind !== 'not_dir') return found;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -52,7 +117,7 @@ export function locateRoot(from: string): FoundRoot | null {
 /** The nearest `.untilproven` (or legacy `.proof-of-done`) folder at or above `from`, or null. */
 export function findRoot(from: string): string | null {
   const found = locateRoot(from);
-  if (!found || found.kind === 'conflict') return null;
+  if (!found || found.kind === 'conflict' || found.kind === 'unsafe_symlink') return null;
   return found.path;
 }
 

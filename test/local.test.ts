@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -15,6 +15,20 @@ import { TaskFolder, formatTask, parseTask, projectIdOf } from '../src/local/tas
 import { AGENT_TOOL_DEFS } from '../src/local/tool-defs';
 import { localWording } from '../src/local/wording';
 import { entries } from './helpers/manifest';
+
+const SYMLINKS = (() => {
+  const probe = mkdtempSync(join(tmpdir(), 'pod-sym-probe-'));
+  try {
+    mkdirSync(join(probe, 'target'));
+    symlinkSync(join(probe, 'target'), join(probe, 'link'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+const itSymlink = SYMLINKS ? it : it.skip;
 
 let dir: string;
 let root: string;
@@ -486,6 +500,119 @@ describe('the command line', () => {
     expect(reinit.code).toBe(EXIT.error);
     expect(reinit.err).toContain('.untilproven');
     expect(reinit.err).toContain('.proof-of-done');
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses an outside %s symlink without writing to its target', async (name) => {
+    const ws = join(dir, 'workspace');
+    const outside = join(dir, 'outside');
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const link = join(ws, name);
+    symlinkSync(outside, link);
+
+    for (const argv of [['init'], ['list'], ['new', 'Outside write', '-c', 'Must not happen']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, argv.join(' ')).toBe(EXIT.error);
+      expect(result.err).toContain(link);
+      expect(result.err).toContain('real directory inside the workspace');
+      expect(readdirSync(outside)).toEqual([]);
+    }
+  });
+
+  itSymlink.each(['.untilproven', '.proof-of-done'])('refuses a dangling %s symlink without creating a workspace', async (name) => {
+    const ws = join(dir, 'workspace');
+    const missingTarget = join(dir, 'does-not-exist');
+    mkdirSync(ws, { recursive: true });
+    const link = join(ws, name);
+    symlinkSync(missingTarget, link);
+
+    for (const argv of [['init'], ['list']]) {
+      const result = await pod(argv, { cwd: ws });
+      expect(result.code, argv.join(' ')).toBe(EXIT.error);
+      expect(result.err).toContain(link);
+      expect(result.err).toContain('real directory inside the workspace');
+    }
+    expect(existsSync(missingTarget)).toBe(false);
+    expect(existsSync(join(ws, name === '.untilproven' ? '.proof-of-done' : '.untilproven'))).toBe(false);
+  });
+
+  itSymlink('accepts a symbolic link whose real path stays inside the workspace directory', async () => {
+    const wsCurrent = join(dir, 'ws-current');
+    const innerCurrent = join(wsCurrent, 'store-data');
+    mkdirSync(innerCurrent, { recursive: true });
+    symlinkSync('store-data', join(wsCurrent, '.untilproven'));
+
+    expect((await pod(['init'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+    expect((await pod(['new', 'Inside symlink task', '-c', 'Passes'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+    expect(existsSync(join(innerCurrent, 'tasks', 'POD-1.md'))).toBe(true);
+    expect((await pod(['list'], { cwd: wsCurrent })).out).toContain('POD-1');
+
+    const wsLegacy = join(dir, 'ws-legacy');
+    const innerLegacy = join(wsLegacy, 'legacy-data');
+    mkdirSync(innerLegacy, { recursive: true });
+    symlinkSync('legacy-data', join(wsLegacy, '.proof-of-done'));
+
+    const initLegacy = await pod(['init'], { cwd: wsLegacy });
+    expect(initLegacy.code).toBe(EXIT.ok);
+    expect(initLegacy.err).toContain('.untilproven');
+    expect((await pod(['new', 'Inside legacy task', '-c', 'Passes'], { cwd: wsLegacy })).code).toBe(EXIT.ok);
+    expect(existsSync(join(innerLegacy, 'tasks', 'POD-1.md'))).toBe(true);
+    expect(existsSync(join(wsLegacy, '.untilproven'))).toBe(false);
+  });
+
+  it('does not let a regular file named .proof-of-done or .untilproven hide a parent workspace', async () => {
+    await contract();
+    await pod(['move', 'POD-1', 'in-progress']);
+
+    for (const [folder, name] of [
+      ['sub-legacy', '.proof-of-done'],
+      ['sub-current', '.untilproven'],
+    ] as const) {
+      const sub = join(dir, folder);
+      mkdirSync(sub, { recursive: true });
+      const decoy = join(sub, name);
+      writeFileSync(decoy, 'not a workspace folder\n');
+
+      const gate = await pod(['gate', '--in-progress'], { cwd: sub });
+      expect(gate.code, name).toBe(EXIT.notProven);
+      expect(gate.out, name).toContain('POD-1');
+
+      const hook = await pod(['gate', '--in-progress', '--hook'], { cwd: sub });
+      expect(hook.code, name).toBe(HOOK_BLOCK);
+      expect(hook.err, name).toContain('POD-1 needs evidence');
+      expect(readFileSync(decoy, 'utf8')).toBe('not a workspace folder\n');
+    }
+  });
+
+  it('does not treat a regular file beside a real workspace folder as a conflict', async () => {
+    const wsCurrent = join(dir, 'ws-current-file');
+    mkdirSync(join(wsCurrent, '.untilproven', 'tasks'), { recursive: true });
+    writeFileSync(join(wsCurrent, '.proof-of-done'), 'plain file\n');
+    expect((await pod(['list'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+    expect((await pod(['init'], { cwd: wsCurrent })).code).toBe(EXIT.ok);
+
+    const wsLegacy = join(dir, 'ws-legacy-file');
+    mkdirSync(join(wsLegacy, '.proof-of-done', 'tasks'), { recursive: true });
+    writeFileSync(join(wsLegacy, '.untilproven'), 'plain file\n');
+    const listed = await pod(['list'], { cwd: wsLegacy });
+    expect(listed.code).toBe(EXIT.ok);
+    expect(listed.err).toContain('.proof-of-done');
+    expect((await pod(['init'], { cwd: wsLegacy })).code).toBe(EXIT.ok);
+  });
+
+  it.each(['.untilproven', '.proof-of-done'])('refuses init cleanly when %s is a regular file', async (name) => {
+    const ws = join(dir, `ws-file-${name.slice(1)}`);
+    mkdirSync(ws, { recursive: true });
+    const file = join(ws, name);
+    writeFileSync(file, 'keep me\n');
+
+    const result = await pod(['init'], { cwd: ws });
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain(file);
+    expect(result.err).toContain('not a directory');
+    expect(result.err).not.toContain('ENOTDIR');
+    expect(readFileSync(file, 'utf8')).toBe('keep me\n');
+    expect(existsSync(join(ws, name === '.untilproven' ? '.proof-of-done' : '.untilproven'))).toBe(false);
   });
 
   it('accepts UNTILPROVEN_* environment variables and keeps POD_* working as fallbacks', async () => {
