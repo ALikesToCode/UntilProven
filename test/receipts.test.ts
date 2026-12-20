@@ -435,7 +435,7 @@ describe('delivery retries with explicit execution ids', () => {
     expect((await view()).criteria[0]!.state).toBe('proven');
   });
 
-  it('can finish a partial delivery without duplicating the result already stored', async () => {
+  async function interruptDelivery(result: string) {
     await contracts.addCriteria('MOBL-1', ALICE, [{ text: 'Run tests on mobile', requiredKind: 'test_run' }]);
     const insert = store.insertEvidence.bind(store);
     let writes = 0;
@@ -443,15 +443,44 @@ describe('delivery retries with explicit execution ids', () => {
       if (++writes === 2) throw new Error('Interrupted delivery');
       await insert(item);
     };
-    const result = body({ run: 'delivery' });
     await expect(receipts.accept(key, result)).rejects.toThrow('Interrupted delivery');
     expect(store.evidence).toHaveLength(1);
+  }
+
+  it('can finish a partial delivery without duplicating the result already stored', async () => {
+    const result = body({ run: 'delivery' });
+    await interruptDelivery(result);
     const first = store.evidence[0]!;
     first.details = Object.fromEntries(Object.entries(first.details).reverse());
     expect((await receipts.accept(key, result)).outcome).toBe('recorded');
     expect(store.evidence).toHaveLength(2);
     expect(store.evidence[1]!.criterionId).not.toBe(first.criterionId);
     expect((await receipts.accept(key, result)).outcome).toBe('duplicate');
+  });
+
+  it.each([
+    ['a failed rerun on the same commit', { commit: A, failed: 1 }],
+    ['a passing rerun on a new commit', { commit: B, failed: 0 }],
+    ['a build on a new commit', { kind: 'build', commit: B, status: 'success' }],
+  ])('keeps an interrupted retry from overruling %s', async (_, newer) => {
+    const original = body({ run: 'old' });
+    await interruptDelivery(original);
+    await receipts.accept(key, body({ run: 'next', ...newer }));
+    const before = await view();
+    const count = store.evidence.length;
+    expect((await receipts.accept(key, original)).outcome).toBe('duplicate');
+    expect(store.evidence).toHaveLength(count);
+    expect((await view()).commit).toBe(newer.commit);
+    expect((await view()).criteria).toEqual(before.criteria);
+  });
+
+  it('can finish an interrupted test delivery after a separate build of that commit', async () => {
+    const original = body({ run: 'old' });
+    await interruptDelivery(original);
+    await receipts.accept(key, JSON.stringify({ issue: 'MOBL-1', run: 'build', commit: A, status: 'success' }));
+    expect((await receipts.accept(key, original)).outcome).toBe('recorded');
+    expect((await view()).summary.proven).toBe(3);
+    expect(store.evidence).toHaveLength(3);
   });
 
   it('preserves numeric ids and treats invalid ids as input errors', async () => {

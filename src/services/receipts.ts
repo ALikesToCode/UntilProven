@@ -166,6 +166,12 @@ export class ReceiptService {
       if (!prior) await this.noteCommit(issue, receipt, before, settings);
       return 'no_criterion';
     }
+    // A missing copy would be dated now. Never let it outrank a later run
+    // or move the task back to an earlier commit after a partial delivery.
+    if (prior && before.evidence.some(item => {
+      if (item.createdAt < prior.createdAt || item.channel !== 'ci' || unstableRun(item) || matchesReceipt(item)) return false;
+      return item.kind === receipt.kind || !item.details.commit || !sameCommit(item.details.commit, receipt.details.commit);
+    })) return 'duplicate';
 
     let stored = false;
     let passing = true;
