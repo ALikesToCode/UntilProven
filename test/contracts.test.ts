@@ -120,6 +120,63 @@ describe('creating a contract', () => {
     expect(view.suggestions).toHaveLength(3);
   });
 
+  it('keeps the required evidence when a task repeats a project rule', async () => {
+    await store.saveSettings('10000', {
+      ...DEFAULT_SETTINGS,
+      rules: [
+        { id: 'tests', text: 'All unit tests pass', requiredKind: 'test_run', issueTypes: [] },
+        { id: 'bug', text: 'All unit tests pass', requiredKind: 'document', issueTypes: ['Bug'] },
+      ],
+    });
+    const preview = await service.view('MOBL-1', ALICE);
+    expect(preview.suggestions[1]).toMatchObject({ text: 'All unit tests pass', requiredKind: 'test_run' });
+    const view = await service.createContract('MOBL-1', ALICES_AGENT, { withSuggestions: true });
+    expect(view.criteria).toHaveLength(3);
+    expect(view.criteria[1]).toMatchObject({ source: 'description', requiredKind: 'test_run' });
+    const claim = await service.submitEvidence('MOBL-1', ALICE, {
+      criterionId: criterionId(view, 1), kind: 'attestation', summary: 'I checked the tests.',
+    });
+    expect(claim.criteria[1]!.state).toBe('rejected');
+  });
+
+  it('selects the more specific matching rule and keeps its source', async () => {
+    await store.saveSettings('10000', {
+      ...DEFAULT_SETTINGS,
+      rules: [
+        { id: 'general', text: 'Change reviewed', requiredKind: 'any', issueTypes: [] },
+        { id: 'story', text: 'Change reviewed', requiredKind: 'pull_request', issueTypes: ['Story'] },
+        { id: 'later', text: 'Change reviewed', requiredKind: 'any', issueTypes: [] },
+      ],
+    });
+    const view = await service.addSuggested('MOBL-1', ALICE);
+    expect(view.criteria).toHaveLength(4);
+    expect(view.criteria[3]).toMatchObject({ source: 'project_rule', sourceRef: 'story', requiredKind: 'pull_request' });
+  });
+
+  it('reports incompatible project rules before writing any criteria', async () => {
+    await store.saveSettings('10000', {
+      ...DEFAULT_SETTINGS,
+      rules: [
+        { id: 'change', text: 'Change reviewed', requiredKind: 'pull_request', issueTypes: [] },
+        { id: 'record', text: 'Change reviewed', requiredKind: 'document', issueTypes: [] },
+      ],
+    });
+    await expectError(service.createContract('MOBL-1', ALICES_AGENT, { withSuggestions: true }), 'invalid');
+    expect(store.contracts.size).toBe(0);
+    expect(store.criteria).toHaveLength(0);
+  });
+
+  it('keeps a case-sensitive requirement distinct from a project rule', async () => {
+    jira.add(issueInfo({ description: doc(h(2, 'Acceptance criteria'), ul('Check /Export')) }));
+    await store.saveSettings('10000', {
+      ...DEFAULT_SETTINGS,
+      rules: [{ id: 'export', text: 'Check /export', requiredKind: 'test_run', issueTypes: [] }],
+    });
+    const error = await expectError(service.addSuggested('MOBL-1', ALICE), 'invalid');
+    expect(error.message).toContain('differ only in case');
+    expect(store.contracts.size).toBe(0);
+  });
+
   it('refuses a second contract for the same work item', async () => {
     await service.createContract('MOBL-1', ALICE, { withSuggestions: true });
     await expectError(service.createContract('MOBL-1', BOB, { withSuggestions: true }), 'conflict');

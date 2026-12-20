@@ -684,16 +684,29 @@ export function suggest(issue: IssueInfo, settings: ProjectSettings, existing: C
   }
   // Retired criteria count as taken: a person removed them on purpose.
   const taken = new Set(existing.map((c) => textKey(c.text)));
-  const out: Suggestion[] = [];
+  const out = new Map<string, Suggestion>();
   const offer = (suggestion: Suggestion) => {
     const key = textKey(suggestion.text);
     if (taken.has(key)) return;
-    if (out.length >= MAX_CRITERIA) {
+    const prior = out.get(key);
+    if (prior) {
+      // Repeating a rule in the description must not widen its evidence to "any".
+      if (mode === 'apply' && prior.text !== suggestion.text) {
+        throw new PodError('invalid', `"${prior.text}" and "${suggestion.text}" differ only in case. Check the description and project rules.`);
+      }
+      if (suggestion.requiredKind === 'any' || suggestion.requiredKind === prior.requiredKind) return;
+      if (prior.requiredKind === 'any') {
+        out.set(key, prior.source === 'description' ? { ...prior, requiredKind: suggestion.requiredKind } : suggestion);
+      } else if (mode === 'apply') {
+        throw new PodError('invalid', `Project rules require both ${prior.requiredKind} and ${suggestion.requiredKind} for "${prior.text}". Give each requirement its own wording.`);
+      }
+      return;
+    }
+    if (out.size >= MAX_CRITERIA) {
       if (mode === 'apply') throw new PodError('invalid', `The description and project rules together exceed ${MAX_CRITERIA} criteria.`);
       return;
     }
-    taken.add(key);
-    out.push(suggestion);
+    out.set(key, suggestion);
   };
   for (const found of criteria) {
     offer({ text: found.text, requiredKind: 'any', source: 'description', sourceRef: found.anchor });
@@ -701,7 +714,7 @@ export function suggest(issue: IssueInfo, settings: ProjectSettings, existing: C
   for (const rule of rulesFor(settings, issue.issueType)) {
     offer({ text: rule.text, requiredKind: rule.requiredKind, source: 'project_rule', sourceRef: rule.id });
   }
-  return out;
+  return [...out.values()];
 }
 
 function toCriterion(issue: IssueInfo, caller: Caller, suggestion: Suggestion, position: number, now: number): Criterion {
