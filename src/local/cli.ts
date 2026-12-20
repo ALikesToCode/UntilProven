@@ -15,7 +15,7 @@ import { contractLines, evidenceLines, formatAuditLines, usageText } from './for
 import { diffFromBase, inspectEvidenceGit, inspectRepo } from './git';
 import { serve } from './mcp-server';
 import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, isInsideOrEqual, unsafeDirMessage } from './path-guard';
-import { generateSigningKeyPair, loadTrustedKeys, signVerdict, writeKeyFiles } from './signing';
+import { VerdictSigner, generateSigningKeyPair, loadPrivateKey, loadTrustedKeys, signVerdict, writeKeyFiles } from './signing';
 import { STATUSES, STATUS_NAME, TASK_KEY, TaskStatus } from './tasks';
 import { runLocalVerification } from './verify';
 import { localText } from './wording';
@@ -128,10 +128,11 @@ interface Context {
   io: Io;
   person: Caller;
   json: boolean;
+  signed: Map<string, string>;
 }
 
 /** Commands that decide something. They are for a person, so they want one at the keyboard. */
-function personOnly(ctx: Context, what: string): void {
+function personOnly(ctx: Pick<Context, 'io'>, what: string): void {
   const allow = (ctx.io.env['UNTILPROVEN_ALLOW_NONINTERACTIVE'] ?? ctx.io.env['POD_ALLOW_NONINTERACTIVE']) === '1';
   if (ctx.io.interactive || allow) return;
   throw new PodError(
@@ -163,9 +164,22 @@ function signedEvidenceMap(app: LocalApp, issueId: string): Map<string, string> 
   return out;
 }
 
-function signingKeyOf(ctx: Context): string | null {
-  const raw = (flag(ctx.args, 'sign-key') ?? ctx.io.env['UNTILPROVEN_SIGNING_KEY'] ?? '').trim();
-  return raw || null;
+function commandSigner(command: string, args: Args, io: Io, signed: Map<string, string>): VerdictSigner | undefined {
+  if (!['accept', 'reject', 'attest', 'receipt', 'verify'].includes(command)) return;
+  const raw = (flag(args, 'sign-key') ?? io.env['UNTILPROVEN_SIGNING_KEY'])?.trim();
+  if (raw === undefined) return;
+  if (!raw) throw new UsageError('Give a signing key with --sign-key PATH or unset UNTILPROVEN_SIGNING_KEY.');
+  if (command === 'verify' && !(flag(args, 'key') ?? io.env['UNTILPROVEN_PIPELINE_KEY'])?.trim()) {
+    if (has(args, 'sign-key')) throw new UsageError('Signing a verification requires a pipeline key. A local run waits for review.');
+    return;
+  }
+  if (command !== 'receipt') personOnly({ io }, 'sign a verdict');
+  const key = loadPrivateKey(raw.startsWith('-----BEGIN ') ? raw : resolve(io.cwd, raw));
+  return (criterion, evidence, verdict) => {
+    const signature = signVerdict(criterion, evidence, verdict, key, (io.now ?? Date.now)());
+    signed.set(verdict.id, signature.keyId);
+    return signature;
+  };
 }
 
 function loadExternalTrustedKeys(ctx: Context) {
@@ -180,18 +194,6 @@ function loadExternalTrustedKeys(ctx: Context) {
     ctx.io.err('Warning: trusted keys file is inside the git checkout. In CI, load trusted keys from outside the untrusted branch.');
   }
   return loadTrustedKeys(resolved);
-}
-
-function signLatestVerdict(ctx: Context, issueId: string, evidenceId: string, keySpec: string): string | null {
-  const state = ctx.app.store.read();
-  const evidence = state.evidence.find((e) => e.id === evidenceId && e.issueId === issueId);
-  if (!evidence) return null;
-  const criterion = state.criteria.find((c) => c.id === evidence.criterionId);
-  const standing = latestVerdict(evidence.id, state.verdicts);
-  if (!criterion || !standing) return null;
-  const sig = signVerdict(criterion, evidence, standing, keySpec, (ctx.io.now ?? Date.now)());
-  ctx.app.store.saveSignature(standing.id, sig);
-  return sig.keyId;
 }
 
 async function findEvidence(ctx: Context, evidenceId: string): Promise<string> {
@@ -281,8 +283,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
       summary: statement,
       details: { text: statement },
     });
-    const signKey = signingKeyOf(ctx);
-    const signedKeyId = signKey ? signLatestVerdict(ctx, added.view.issue.id, added.evidenceId, signKey) : null;
+    const signedKeyId = ctx.signed.values().next().value;
     const prefix = signedKeyId ? [`Attested and signed with key ${signedKeyId}.`] : [];
     print(ctx, added.view, [...prefix, ...contractLines(added.view, { signedByEvidenceId: signedEvidenceMap(ctx.app, added.view.issue.id) })]);
     return EXIT.ok;
@@ -375,22 +376,8 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     } else {
       throw new UsageError('Give a receipt JSON file with --file PATH or pass JSON as an argument.');
     }
-    const beforeVerdicts = new Set(ctx.app.store.read().verdicts.map((v) => v.id));
     const result = await ctx.app.receipts.accept(key, body);
-    const signKey = signingKeyOf(ctx);
-    const signed: string[] = [];
-    if (signKey && result.outcome === 'recorded') {
-      const after = ctx.app.store.read();
-      for (const v of after.verdicts) {
-        if (beforeVerdicts.has(v.id) || v.channel !== 'ci') continue;
-        const ev = after.evidence.find((e) => e.id === v.evidenceId);
-        const crit = after.criteria.find((c) => c.id === v.criterionId);
-        if (!ev || !crit) continue;
-        const sig = signVerdict(crit, ev, v, signKey, (ctx.io.now ?? Date.now)());
-        ctx.app.store.saveSignature(v.id, sig);
-        signed.push(v.id);
-      }
-    }
+    const signed = [...ctx.signed.keys()];
     print(ctx, { ...result, ...(signed.length > 0 ? { signedVerdicts: signed } : {}) }, [
       `Receipt ${result.outcome}: ${result.note}`,
       ...(signed.length > 0 ? [`Signed ${signed.length} pipeline verdict(s).`] : []),
@@ -422,13 +409,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
       env: { ...process.env, ...ctx.io.env },
       now: ctx.io.now,
     });
-    const signKey = signingKeyOf(ctx);
-    let signedKeyId: string | null = null;
-    if (signKey && result.verdict) {
-      const sig = signVerdict(result.criterion, result.evidence, result.verdict, signKey, (ctx.io.now ?? Date.now)());
-      ctx.app.store.saveSignature(result.verdict.id, sig);
-      signedKeyId = sig.keyId;
-    }
+    const signedKeyId = result.verdict && ctx.signed.get(result.verdict.id);
     const view = await ctx.app.contracts.view(result.issueKey, ctx.person);
     const modeNote = result.authenticatedPipeline ? 'authenticated pipeline' : 'local run (waits for review)';
     const header = [
@@ -662,8 +643,7 @@ async function verdict(ctx: Context, decision: 'accepted' | 'rejected'): Promise
   const evidenceId = need(ctx.args, 1, 'the id of the evidence');
   const issueId = await findEvidence(ctx, evidenceId);
   const view = await ctx.app.contracts.recordVerdict(issueId, ctx.person, { evidenceId, decision, reason: flag(ctx.args, 'reason') ?? null });
-  const signKey = signingKeyOf(ctx);
-  const signedKeyId = signKey ? signLatestVerdict(ctx, issueId, evidenceId, signKey) : null;
+  const signedKeyId = ctx.signed.values().next().value;
   const signedNote = signedKeyId ? ` (signed with key ${signedKeyId})` : '';
   print(ctx, view, [
     `${decision === 'accepted' ? 'Accepted' : 'Rejected'} ${evidenceId} as ${ctx.person.accountId}${signedNote}.`,
@@ -773,8 +753,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     for (const key of args.positional.slice(1)) {
       if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key) && !TASK_KEY.test(key)) throw new UsageError(`${key} is not a task key.`);
     }
-    const app = openLocal(root, io.now);
-    return await handler({ app, args, io, person: { accountId: who, via: 'ui' }, json: has(args, 'json') });
+    const signed = new Map<string, string>();
+    const app = openLocal(root, io.now, commandSigner(command, args, io, signed));
+    return await handler({ app, args, io, signed, person: { accountId: who, via: 'ui' }, json: has(args, 'json') });
   } catch (error) {
     if (error instanceof UsageError || error instanceof UnsafePathError) {
       io.err(error.message);

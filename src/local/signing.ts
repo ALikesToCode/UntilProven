@@ -29,6 +29,8 @@ export interface VerdictSignature {
   signedAt: number;
 }
 
+export type VerdictSigner = (criterion: Criterion, evidence: Evidence, verdict: Verdict) => VerdictSignature;
+
 export interface TrustedKeyEntry {
   keyId: string;
   name?: string;
@@ -148,7 +150,8 @@ export function loadPrivateKey(pathOrPem: string): { privateKey: KeyObject; publ
     try {
       pem = readFileSync(trimmed, 'utf8');
     } catch (error) {
-      throw new PodError('invalid', `Could not read signing key ${trimmed}: ${(error as Error).message}`);
+      const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+      throw new PodError('invalid', `Could not read signing key (${code}). Check the path and file permissions.`);
     }
   }
   let privateKey: KeyObject;
@@ -220,10 +223,9 @@ export function signVerdict(
   criterion: Pick<Criterion, 'id' | 'text' | 'requiredKind'>,
   evidence: Pick<Evidence, 'id' | 'kind' | 'channel' | 'summary' | 'url' | 'details'>,
   verdict: Pick<Verdict, 'id' | 'issueId' | 'decision' | 'reason' | 'channel' | 'actorAccountId' | 'independent' | 'createdAt'>,
-  privateKeyPathOrPem: string,
+  { privateKey, keyId }: ReturnType<typeof loadPrivateKey>,
   signedAt: number = Date.now(),
 ): VerdictSignature {
-  const { privateKey, keyId } = loadPrivateKey(privateKeyPathOrPem);
   const payload = canonicalJson(verdictSigningPayload(criterion, evidence, verdict));
   const signature = sign(null, Buffer.from(payload, 'utf8'), privateKey).toString('base64');
   return { schema: SIGNATURE_SCHEMA, algorithm: 'ed25519', keyId, signature, signedAt };

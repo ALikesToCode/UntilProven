@@ -8,6 +8,7 @@ import { ReceiptService } from '../services/receipts';
 import { FileStore, storeFile } from './file-store';
 import { LocalWorkGateway } from './local-gateway';
 import { isStrictlyInside } from './path-guard';
+import { VerdictSigner } from './signing';
 import { TaskFolder } from './tasks';
 
 /** The folder that holds the task files and the store. */
@@ -126,9 +127,9 @@ export function findRoot(from: string): string | null {
  * The same services the Jira app runs, on a folder of task files and a JSON store.
  * There is no Teamwork Graph here, so a pull request or a build gets no second source.
  */
-export function openLocal(root: string, now?: () => number): LocalApp {
+export function openLocal(root: string, now?: () => number, sign?: VerdictSigner): LocalApp {
   const tasks = new TaskFolder(join(root, 'tasks'), root);
-  const store = new FileStore(storeFile(root), root);
+  const store = new FileStore(storeFile(root), root, sign);
   const work = new LocalWorkGateway(tasks, store, now);
   const contracts = new ContractService(store, work, now);
   const projects = new ProjectService(store, work, now);

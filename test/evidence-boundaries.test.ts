@@ -406,6 +406,66 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect(existsSync(key)).toBe(false);
   });
 
+  it('checks the signing key before it can change a verdict, attest, import a receipt or run a command', async () => {
+    const { criterionId, head } = await setupTask();
+    const submitted = await mcpCall('submit-evidence', {
+      criterionId, kind: 'test_run', passed: 4, failed: 0, commit: head, summary: 'All arithmetic tests passed on HEAD',
+    });
+    const evidenceId = submitted.body['evidenceId'] as string;
+    expect(evidenceId).toBeTruthy();
+    const pipeline = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const state = () => readFileSync(join(workDir, '.untilproven', 'state.json'), 'utf8');
+    const before = state();
+    const ran = join(externalDir, 'ran');
+    const missing = join(externalDir, 'missing.key');
+    const receipt = JSON.stringify({ issue: 'POD-1', commit: head, passed: 4, failed: 0 });
+    for (const args of [
+      ['accept', evidenceId, '--sign-key', missing],
+      ['accept', evidenceId, '--sign-key='],
+      ['reject', evidenceId, '--reason', 'Please attach the test report'],
+      ['attest', 'POD-1', criterionId, 'I checked the entire arithmetic test report.'],
+      ['receipt', receipt],
+      ['verify', 'POD-1', criterionId, '--', process.execPath, '-e', "require('fs').writeFileSync(process.argv[1], 'ran')", ran],
+    ]) {
+      const result = await cli(args, { env: { UNTILPROVEN_SIGNING_KEY: missing, UNTILPROVEN_PIPELINE_KEY: pipeline } });
+      expect(result.code).toBe(EXIT.error);
+      expect(result.err).toMatch(/signing key|sign-key/i);
+      expect(result.err).not.toContain(missing);
+      expect(state() === before).toBe(true);
+    }
+    expect(existsSync(ran)).toBe(false);
+
+    const app = openLocal(join(workDir, '.untilproven'), () => clock++, () => {
+      throw new Error('Signer unavailable');
+    });
+    const review = app.contracts.recordVerdict('POD-1', { via: 'ui', accountId: 'sam' }, { evidenceId, decision: 'accepted' });
+    await expect(review).rejects.toThrow('Signer unavailable');
+    expect(state() === before).toBe(true);
+  });
+
+  it('signs only the verdicts written by this receipt and leaves a duplicate alone', async () => {
+    const { head } = await setupTask();
+    const privateKey = join(externalDir, 'ci.key');
+    const trusted = join(externalDir, 'trusted.json');
+    expect((await cli(['keygen', '--out', privateKey, '--pub', trusted])).code).toBe(EXIT.ok);
+    const pipeline = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const receipt = JSON.stringify({ issue: 'POD-1', commit: head, passed: 4, failed: 0 });
+    const submit = () => cli(['receipt', receipt, '--json'], {
+      env: { UNTILPROVEN_SIGNING_KEY: privateKey, UNTILPROVEN_PIPELINE_KEY: pipeline },
+    });
+    const first = await submit();
+    expect(first.code).toBe(EXIT.ok);
+    const { signedVerdicts } = JSON.parse(first.out) as { signedVerdicts: string[] };
+    expect(signedVerdicts).toHaveLength(1);
+    const store = openLocal(join(workDir, '.untilproven')).store;
+    expect(Object.keys(store.read().signatures ?? {})).toEqual(signedVerdicts);
+    expect((await cli(['gate', 'POD-1', '--audit', '--trusted-keys', trusted, '--verify-git'])).code).toBe(EXIT.ok);
+    const next = await submit();
+    expect(next.code).toBe(EXIT.ok);
+    expect(JSON.parse(next.out)).not.toHaveProperty('signedVerdicts');
+    expect(Object.keys(store.read().signatures ?? {})).toEqual(signedVerdicts);
+  });
+
   it('enforces Ed25519 signed verdicts and catches direct state.json tampering including gateMode=off bypasses', async () => {
     const { criterionId, head } = await setupTask();
     const privKey = join(externalDir, 'reviewer.key');

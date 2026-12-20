@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, normalizeSettings } from '../core/settings';
 import { Criterion, Evidence, ProjectSettings, ProofSummary, Verdict } from '../core/types';
 import { ContractBundle, ContractRow, ContractStore, ContractSummaryRow, EventCount, EventRow, PipelineKey, SampleMarker } from '../store/types';
 import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, replaceStoreFile, unsafeDirMessage } from './path-guard';
-import { VerdictSignature } from './signing';
+import { VerdictSignature, VerdictSigner } from './signing';
 
 /**
  * The store of the local adapter: one JSON file.
@@ -77,6 +77,7 @@ export class FileStore implements ContractStore {
   constructor(
     private readonly file: string,
     storeRoot?: string,
+    private readonly sign?: VerdictSigner,
   ) {
     this.lockDir = `${file}.lock`;
     this.storeRoot = storeRoot ? resolve(storeRoot) : dirname(resolve(file));
@@ -204,7 +205,18 @@ export class FileStore implements ContractStore {
   }
 
   async insertVerdict(verdict: Verdict): Promise<void> {
-    this.change((state) => void state.verdicts.push(verdict));
+    this.change((state) => {
+      if (this.sign) {
+        const criterion = state.criteria.find((c) => c.id === verdict.criterionId && c.issueId === verdict.issueId);
+        const evidence = state.evidence.find((e) => e.id === verdict.evidenceId && e.issueId === verdict.issueId);
+        if (!criterion || !evidence || evidence.criterionId !== criterion.id) {
+          throw new StoreError('Cannot sign a verdict without its matching criterion and evidence.');
+        }
+        // A concurrent writer must never supply a verdict for this command to sign.
+        (state.signatures ??= {})[verdict.id] = this.sign(criterion, evidence, verdict);
+      }
+      state.verdicts.push(verdict);
+    });
   }
 
   async insertEvent(event: EventRow): Promise<void> {
@@ -321,14 +333,6 @@ export class FileStore implements ContractStore {
         for (const id of removedVerdicts) delete state.signatures[id];
       }
     });
-  }
-
-  saveSignature(verdictId: string, signature: VerdictSignature): void {
-    this.change((state) => void ((state.signatures ??= {})[verdictId] = signature));
-  }
-
-  signatureOf(verdictId: string): VerdictSignature | undefined {
-    return this.read().signatures?.[verdictId];
   }
 
   addComment(comment: LocalComment): void {
