@@ -212,6 +212,8 @@ If the task, contract, evidence, verdicts, project settings or pipeline key chan
 
 If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Check that the runner produced the file.
 
+If you include `status` with test counts, use the job's final result. A cancelled job can report passing tests before it stops. UntilProven requires a passing status such as `success` or `passed` when present. A nonzero `exitCode` fails a test run or build even if its other fields indicate success.
+
 Give each execution a unique `run`, including the attempt number when a job runs again. Use a string of up to 64 characters or a non-negative safe integer. Resend the same receipt for a delivery retry. This keeps old results from reopening a recovered run or clearing a review hold. Without a run ID, identical counts can also mean a fresh run.
 
 ## Sign a review

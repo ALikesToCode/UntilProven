@@ -134,6 +134,27 @@ describe('a receipt from the pipeline', () => {
     expect((await view()).criteria[0]).toMatchObject({ state: 'rejected' });
   });
 
+  it.each(['failure', 'cancelled', 'timed_out'])('cannot prove passing counts from a job with status %s', async status => {
+    await receipts.accept(key, body({ run: '1', status: 'success' }));
+    expect((await view()).criteria[0]!.state).toBe('proven');
+    const result = await receipts.accept(key, body({ run: '2', status }));
+    expect(result.outcome).toBe('recorded_failing');
+    const criterion = (await view()).criteria[0]!;
+    expect(criterion.state).toBe('rejected');
+    expect(criterion.evidence[0]!.checks).toContainEqual(expect.objectContaining({ id: 'test_run.status', ok: false }));
+  });
+
+  it.each([1, -9])('withdraws a successful build when a rerun exits with %d', async exitCode => {
+    const build = { issue: 'MOBL-1', commit: A, status: 'success' };
+    await receipts.accept(key, JSON.stringify({ ...build, run: '1', exitCode: 0 }));
+    expect((await view()).criteria[1]!.state).toBe('proven');
+    const result = await receipts.accept(key, JSON.stringify({ ...build, run: '2', exitCode }));
+    expect(result.outcome).toBe('recorded_failing');
+    const criterion = (await view()).criteria[1]!;
+    expect(criterion.state).toBe('rejected');
+    expect(criterion.evidence[0]!.checks).toContainEqual(expect.objectContaining({ id: 'build.exit', ok: false }));
+  });
+
   it('waits for a person when the project says a pipeline does not prove by itself', async () => {
     store.settings.set('10000', { ...DEFAULT_SETTINGS, pipelineProves: false });
     await receipts.accept(key, body({}));

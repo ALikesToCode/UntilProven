@@ -79,7 +79,7 @@ export const KIND_LABEL: Record<RequiredKind, string> = {
   other: 'other evidence',
 };
 
-const PASSING_BUILD = new Set(['passed', 'pass', 'success', 'successful', 'succeeded', 'green', 'ok']);
+const PASSING_RESULT = new Set(['passed', 'pass', 'success', 'successful', 'succeeded', 'green', 'ok']);
 const PULL_REQUEST_URL = /\/(pull|pulls|pull-requests|merge_requests)\/\d+/i;
 
 export function runChecks(input: CheckInput): CheckResult[] {
@@ -144,6 +144,9 @@ export function runChecks(input: CheckInput): CheckResult[] {
       else pass('test_run.failed', 'No failed tests.');
       if (passed < 1) fail('test_run.passed', 'No tests passed. A run with zero tests is not proof.');
       else pass('test_run.passed', `${passed} test${passed === 1 ? '' : 's'} passed.`);
+      if (details.status && !PASSING_RESULT.has(details.status.toLowerCase())) {
+        fail('test_run.status', `The test job reported "${details.status}". Passing counts alone cannot prove it finished successfully.`);
+      }
       if (failed === 0 && passed >= 1 && input.previousPassed != null && passed < input.previousPassed) {
         // Removing redundant tests can be legitimate, so this warns instead of rejecting —
         // and keeps a pipeline result in the review queue until a person confirms the drop.
@@ -182,8 +185,11 @@ export function runChecks(input: CheckInput): CheckResult[] {
     case 'build': {
       const status = (details.status ?? '').toLowerCase();
       if (!status) fail('build.status', 'A build needs its result (passed or failed).');
-      else if (PASSING_BUILD.has(status)) pass('build.status', `Build result: ${status}.`);
+      else if (PASSING_RESULT.has(status)) pass('build.status', `Build result: ${status}.`);
       else fail('build.status', `Build result is "${status}", not passed.`);
+      if (details.exitCode !== undefined && details.exitCode !== 0) {
+        fail('build.exit', `The build exited with code ${details.exitCode}.`);
+      }
       if (!url && !details.commit) fail('build.reference', 'A build needs a link or a commit so someone can find it.');
       else pass('build.reference', 'Build can be located.');
       break;

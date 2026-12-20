@@ -81,7 +81,7 @@ export interface EvidenceDetails {
   repository?: string;
   workflow?: string;
   run?: string;
-  /** Build result or pull request state, lower-cased. */
+  /** Job result or pull request state, lower-cased. */
   status?: string;
   /** Short excerpt: a log tail, or the wording of an attestation. */
   text?: string;
