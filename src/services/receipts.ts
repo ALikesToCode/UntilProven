@@ -4,11 +4,12 @@ import { checksPassed, runChecks } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
 import { kindFor } from '../core/kinds';
-import { failedNote, highestPassed, isStale, latestVerdict, pipelineCommit, sameCommit, summarize, unstableRun } from '../core/proof';
+import { highestPassed, isStale, latestVerdict, pipelineCommit, sameCommit, summarize, unstableRun } from '../core/proof';
 import { Receipt, formatPipelineKey, parseReceipt, projectOfKey } from '../core/receipt';
-import { Criterion, Evidence, ProjectSettings, Verdict } from '../core/types';
+import { Evidence, ProjectSettings } from '../core/types';
 import { IssueInfo, JiraGateway } from '../jira/gateway';
 import { ContractBundle, ContractStore } from '../store/types';
+import { pipelineDecisions, verdictEvent } from './pipeline-verdicts';
 import { requireAdmin } from './project';
 import { saveProof } from './proof-sync';
 
@@ -240,175 +241,20 @@ export class ReceiptService {
         commit: receipt.details.commit,
       });
       stored = true;
-      if (!evidence.checksPassed) {
-        passing = false;
-        await this.turnAwayClaims(issue, criterion, evidence, before);
-        continue;
-      }
-      if (countDropped && previousPassed !== null) await this.holdEarlierRuns(issue, criterion, evidence, before, previousPassed);
-      if (!countDropped && receipt.kind === 'test_run') await this.supersedeHeldDrops(issue, criterion, evidence, before);
-      if (!settings.pipelineProves || countDropped) continue;
-      const verdict: Verdict = {
-        id: newId(now),
-        evidenceId: evidence.id,
-        criterionId: criterion.id,
-        issueId: issue.id,
-        decision: 'accepted',
-        reason: `Reported by the project's pipeline for commit ${receipt.details.commit.slice(0, 7)}.`,
-        channel: 'ci',
-        actorAccountId: null,
-        independent: true,
-        createdAt: now,
-      };
-      await this.store.insertVerdict(verdict, issue.projectId);
-      await this.event(issue.projectId, issue.id, 'verdict.recorded', null, 'ci', {
-        evidenceId: evidence.id,
-        criterionId: criterion.id,
-        text: criterion.text,
-        decision: 'accepted',
-        by: 'ci',
-        independent: true,
-        reason: verdict.reason,
+      if (!evidence.checksPassed) passing = false;
+      const decisions = pipelineDecisions(evidence, before, {
+        source: 'receipt', mayApprove: settings.pipelineProves,
+        droppedFrom: countDropped ? previousPassed : null, now: this.now,
       });
+      for (const decision of decisions) {
+        await this.store.insertVerdict(decision, issue.projectId);
+        await this.store.insertEvent(verdictEvent(issue.projectId, criterion, decision));
+      }
     }
     if (!stored) return 'duplicate';
 
     await this.settle(issue, before, receipt.details.commit, settings);
     return passing ? 'recorded' : 'recorded_failing';
-  }
-
-  /**
-   * A rerun of a commit passed fewer tests than before. The newest run of a commit is the
-   * pipeline's word on it, so the acceptance the pipeline gave an earlier run of the same
-   * commit no longer stands, and the rerun waits for a person. Acceptances a person gave
-   * are left alone: that person reviewed what they accepted.
-   */
-  private async holdEarlierRuns(
-    issue: IssueInfo,
-    criterion: Criterion,
-    rerun: Evidence,
-    before: ContractBundle,
-    previousPassed: number,
-  ): Promise<void> {
-    const commit = rerun.details.commit ?? '';
-    for (const earlier of before.evidence) {
-      if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== rerun.kind || unstableRun(earlier)) continue;
-      if (!earlier.details.commit || !sameCommit(earlier.details.commit, commit)) continue;
-      const standing = latestVerdict(earlier.id, before.verdicts);
-      if (standing?.decision !== 'accepted' || standing.channel !== 'ci') continue;
-      const now = this.now();
-      const reason = `A rerun of the same commit (${commit.slice(0, 7)}) passed fewer tests (${rerun.details.passed} instead of ${previousPassed}), so this result waits for a person to review the rerun.`;
-      await this.store.insertVerdict(
-        {
-          id: newId(now),
-          evidenceId: earlier.id,
-          criterionId: criterion.id,
-          issueId: issue.id,
-          decision: 'rejected',
-          reason,
-          channel: 'ci',
-          actorAccountId: null,
-          independent: true,
-          createdAt: now,
-        },
-        issue.projectId,
-      );
-      await this.event(issue.projectId, issue.id, 'verdict.recorded', null, 'ci', {
-        evidenceId: earlier.id,
-        criterionId: criterion.id,
-        text: criterion.text,
-        decision: 'rejected',
-        by: 'ci',
-        independent: true,
-        reason,
-      });
-    }
-  }
-
-  /**
-   * A later rerun of the same commit passed without a test-count drop, superseding any
-   * earlier dropped-count rerun that was still waiting for review. Leaves runs with a
-   * person's or verifier's verdict alone.
-   */
-  private async supersedeHeldDrops(
-    issue: IssueInfo,
-    criterion: Criterion,
-    restored: Evidence,
-    before: ContractBundle,
-  ): Promise<void> {
-    const commit = restored.details.commit ?? '';
-    for (const earlier of before.evidence) {
-      if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== restored.kind || !earlier.checksPassed || unstableRun(earlier)) continue;
-      if (!earlier.details.commit || !sameCommit(earlier.details.commit, commit)) continue;
-      if (!earlier.checks.some((check) => check.id === 'test_run.count_dropped')) continue;
-      if (latestVerdict(earlier.id, before.verdicts) !== null) continue;
-      const now = this.now();
-      const reason = `Superseded by a later rerun of commit ${commit.slice(0, 7)} that passed ${restored.details.passed} tests.`;
-      await this.store.insertVerdict(
-        {
-          id: newId(now),
-          evidenceId: earlier.id,
-          criterionId: criterion.id,
-          issueId: issue.id,
-          decision: 'rejected',
-          reason,
-          channel: 'ci',
-          actorAccountId: null,
-          independent: true,
-          createdAt: now,
-        },
-        issue.projectId,
-      );
-      await this.event(issue.projectId, issue.id, 'verdict.recorded', null, 'ci', {
-        evidenceId: earlier.id,
-        criterionId: criterion.id,
-        text: criterion.text,
-        decision: 'rejected',
-        by: 'ci',
-        independent: true,
-        reason,
-      });
-    }
-  }
-
-  /**
-   * The pipeline ran a commit and it does not pass. Whatever an agent or a person said
-   * about the same commit for the same criterion is turned away, with the pipeline's
-   * result as the reason. Nobody has to notice the contradiction first.
-   */
-  private async turnAwayClaims(issue: IssueInfo, criterion: Criterion, failing: Evidence, before: ContractBundle): Promise<void> {
-    const commit = failing.details.commit ?? '';
-    for (const claim of before.evidence) {
-      if (claim.criterionId !== criterion.id || claim.channel === 'ci' || claim.kind !== failing.kind || !claim.checksPassed || unstableRun(claim)) continue;
-      if (!claim.details.commit || !sameCommit(claim.details.commit, commit)) continue;
-      if (latestVerdict(claim.id, before.verdicts)?.decision === 'rejected') continue;
-      const now = this.now();
-      const reason = `The project's pipeline reported on the same commit (${commit.slice(0, 7)}), and its result does not pass: ${failedNote(failing)}`;
-      await this.store.insertVerdict(
-        {
-          id: newId(now),
-          evidenceId: claim.id,
-          criterionId: criterion.id,
-          issueId: issue.id,
-          decision: 'rejected',
-          reason,
-          channel: 'check',
-          actorAccountId: null,
-          independent: true,
-          createdAt: now,
-        },
-        issue.projectId,
-      );
-      await this.event(issue.projectId, issue.id, 'verdict.recorded', null, 'ci', {
-        evidenceId: claim.id,
-        criterionId: criterion.id,
-        text: criterion.text,
-        decision: 'rejected',
-        by: 'check',
-        independent: true,
-        reason,
-      });
-    }
   }
 
   /**

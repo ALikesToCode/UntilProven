@@ -5,10 +5,11 @@ import { checksPassed, runChecks, sanitizeDetails } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
 import { kindFor } from '../core/kinds';
-import { failedNote, highestPassed, latestVerdict, pipelineCommit, pipelineFailureFor, sameCommit, summarize, unstableRun } from '../core/proof';
+import { highestPassed, pipelineCommit, pipelineFailureFor, summarize } from '../core/proof';
 import { projectOfKey } from '../core/receipt';
 import { Criterion, Evidence, EvidenceDetails, Verdict } from '../core/types';
 import { IssueInfo } from '../jira/gateway';
+import { pipelineDecisions, verdictEvent } from '../services/pipeline-verdicts';
 import { ContractBundle, EventRow } from '../store/types';
 import { LocalApp } from './app';
 import { GitRepoState, inspectRepo, workingTreeDigest } from './git';
@@ -262,7 +263,10 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
 
   const cleanPipeline = authenticatedPipeline && !dirtyTree;
   const decisions = cleanPipeline
-    ? pipelineDecisions(evidence, before, settings.pipelineProves, countDropped ? previousPassed : null, now)
+    ? pipelineDecisions(evidence, before, {
+        source: 'verification', mayApprove: settings.pipelineProves,
+        droppedFrom: countDropped ? previousPassed : null, now,
+      })
     : [];
   const verdict = decisions.find((decision) => decision.evidenceId === evidence.id) ?? null;
   const events = decisions.map((decision) => verdictEvent(issue.projectId, criterion, decision));
@@ -281,75 +285,6 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     repo: repoAfter ?? repoBefore,
     dirtyTree,
     authenticatedPipeline,
-  };
-}
-
-function pipelineDecisions(
-  run: Evidence,
-  before: ContractBundle,
-  mayApprove: boolean,
-  droppedFrom: number | null,
-  now: () => number,
-): Verdict[] {
-  const commit = run.details.commit;
-  function decide(item: Evidence, decision: Verdict['decision'], channel: 'ci' | 'check', reason: string): Verdict {
-    const at = now();
-    return {
-      id: newId(at),
-      evidenceId: item.id,
-      criterionId: item.criterionId,
-      issueId: item.issueId,
-      decision,
-      reason,
-      channel,
-      actorAccountId: null,
-      independent: true,
-      createdAt: at,
-    };
-  }
-  if (run.checksPassed && droppedFrom === null) {
-    const reason = commit
-      ? `Verified by authenticated pipeline execution on commit ${commit.slice(0, 7)}.`
-      : 'Verified by authenticated pipeline execution.';
-    return mayApprove ? [decide(run, 'accepted', 'ci', reason)] : [];
-  }
-  if (!commit) return [];
-  const decisions: Verdict[] = [];
-  for (const prior of before.evidence) {
-    if (prior.criterionId !== run.criterionId || prior.kind !== run.kind || unstableRun(prior)) continue;
-    if (!prior.details.commit || !sameCommit(prior.details.commit, commit)) continue;
-    const standing = latestVerdict(prior.id, before.verdicts);
-    if (run.checksPassed) {
-      if (prior.channel !== 'ci' || standing?.decision !== 'accepted' || standing.channel !== 'ci') continue;
-      const reason = `A rerun of the same commit (${commit.slice(0, 7)}) passed fewer tests (${run.details.passed} instead of ${droppedFrom}), so this result waits for a person to review the rerun.`;
-      decisions.push(decide(prior, 'rejected', 'ci', reason));
-    } else {
-      if (prior.channel === 'ci' || !prior.checksPassed || standing?.decision === 'rejected') continue;
-      const reason = `Independent verification on commit ${commit.slice(0, 7)} failed: ${failedNote(run)}`;
-      decisions.push(decide(prior, 'rejected', 'check', reason));
-    }
-  }
-  return decisions;
-}
-
-function verdictEvent(projectId: string, criterion: Criterion, verdict: Verdict): EventRow {
-  return {
-    id: newId(verdict.createdAt),
-    projectId,
-    issueId: verdict.issueId,
-    type: 'verdict.recorded',
-    at: verdict.createdAt,
-    actorAccountId: null,
-    channel: 'ci',
-    data: {
-      evidenceId: verdict.evidenceId,
-      criterionId: criterion.id,
-      text: criterion.text,
-      decision: verdict.decision,
-      by: verdict.channel,
-      independent: true,
-      reason: verdict.reason,
-    },
   };
 }
 
