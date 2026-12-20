@@ -572,17 +572,7 @@ export class AgentService {
         if (!awaitsReview(evidence.standing, view.policy.requireIndependent)) continue;
         const shown = toAgentEvidence(evidence);
         const note = linked ? compareWithGraph(evidence, linked) : null;
-        const pipeline = pipelineComparisonNote(
-          criterion.evidence.map((item) => ({
-            id: item.id,
-            kind: item.kind,
-            channel: item.channel,
-            details: item.details,
-            createdAt: item.createdAt,
-            checksPassed: item.standing !== 'failed_checks',
-          })),
-          evidence,
-        );
+        const pipeline = pipelineComparisonNote(criterion.evidence, evidence);
         waiting.push({
           evidenceId: evidence.id,
           criterionId: criterion.id,

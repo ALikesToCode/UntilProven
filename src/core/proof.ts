@@ -67,6 +67,11 @@ export function sameCommit(a: string, b: string): boolean {
   return left.startsWith(right) || right.startsWith(left);
 }
 
+/** A command on changed files can be reviewed, but it cannot speak for the committed tree. */
+export function unstableRun(item: Pick<Evidence, 'checks'>): boolean {
+  return item.checks.some((check) => check.id === 'verify.dirty_tree');
+}
+
 /**
  * The commit a work item stands at: the one in the newest result its project's pipeline
  * reported. Null until a pipeline has reported one. An agent or a person can name a commit
@@ -75,7 +80,7 @@ export function sameCommit(a: string, b: string): boolean {
 export function pipelineCommit(evidence: Evidence[]): string | null {
   let newest: Evidence | null = null;
   for (const item of evidence) {
-    if (item.channel !== 'ci' || !item.details.commit) continue;
+    if (item.channel !== 'ci' || !item.details.commit || unstableRun(item)) continue;
     if (!newest || item.createdAt > newest.createdAt || (item.createdAt === newest.createdAt && item.id > newest.id)) newest = item;
   }
   return newest?.details.commit ?? null;
@@ -90,7 +95,7 @@ export function pipelineResultFor(evidence: Evidence[], criterionId: string, kin
   if (!commit) return null;
   let newest: Evidence | null = null;
   for (const item of evidence) {
-    if (item.channel !== 'ci' || item.criterionId !== criterionId || item.kind !== kind) continue;
+    if (item.channel !== 'ci' || item.criterionId !== criterionId || item.kind !== kind || unstableRun(item)) continue;
     if (!item.details.commit || !sameCommit(item.details.commit, commit)) continue;
     if (!newest || item.createdAt > newest.createdAt || (item.createdAt === newest.createdAt && item.id > newest.id)) newest = item;
   }
@@ -113,7 +118,7 @@ export function withRerunCheck(item: Evidence, history: Evidence[]): Evidence {
   if (item.channel !== 'ci' || !item.checksPassed) return item;
   const commit = item.details.commit;
   const failedLater = history.some((run) => {
-    if (run.channel !== 'ci' || run.checksPassed || run.kind !== item.kind) return false;
+    if (run.channel !== 'ci' || run.checksPassed || run.kind !== item.kind || unstableRun(run)) return false;
     if (run.issueId !== item.issueId || run.criterionId !== item.criterionId) return false;
     if (run.createdAt < item.createdAt || (run.createdAt === item.createdAt && run.id <= item.id)) return false;
     const other = run.details.commit;
@@ -141,7 +146,7 @@ export function highestPassed(
 ): number | null {
   let highest: number | null = null;
   for (const item of evidence) {
-    if (item.criterionId !== criterionId || item.kind !== 'test_run' || !item.checksPassed) continue;
+    if (item.criterionId !== criterionId || item.kind !== 'test_run' || !item.checksPassed || unstableRun(item)) continue;
     if (channels && !channels.includes(item.channel)) continue;
     const { passed, failed } = item.details;
     if (typeof passed !== 'number' || passed < 1 || (failed ?? 0) > 0) continue;
@@ -169,7 +174,7 @@ export function isStale(evidence: Pick<Evidence, 'details'> & Partial<Pick<Evide
  * sees the same provenance comparison.
  */
 export function pipelineComparisonNote(
-  criterionEvidence: Array<Pick<Evidence, 'id' | 'kind' | 'channel' | 'details' | 'createdAt' | 'checksPassed'>>,
+  criterionEvidence: Array<Pick<Evidence, 'id' | 'kind' | 'channel' | 'details' | 'createdAt' | 'checks'> & { standing: EvidenceStanding }>,
   evidence: Pick<Evidence, 'id' | 'kind' | 'channel' | 'details'>,
 ): string | null {
   if (evidence.channel === 'ci' || (evidence.kind !== 'test_run' && evidence.kind !== 'build')) return null;
@@ -177,10 +182,11 @@ export function pipelineComparisonNote(
   const short = (c: string) => (/^[0-9a-f]{12,}$/i.test(c) ? c.slice(0, 7) : c);
   if (!commit) return 'This names no commit, so no pipeline result can be set against it. It is the word of whoever sent it.';
   const reported = criterionEvidence
-    .filter((other) => other.channel === 'ci' && other.kind === evidence.kind && other.details.commit && sameCommit(other.details.commit, commit))
-    .sort((a, b) => b.createdAt - a.createdAt)[0];
+    .filter((other) => other.channel === 'ci' && other.kind === evidence.kind && !unstableRun(other)
+      && other.details.commit && sameCommit(other.details.commit, commit))
+    .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))[0];
   if (!reported) return `The project's pipeline has not reported on commit ${short(commit)}. This is the word of whoever sent it.`;
-  return !reported.checksPassed
+  return reported.standing === 'failed_checks'
     ? `The project's pipeline reported on commit ${short(commit)} too, and its result does not pass.`
     : `The project's pipeline reported on commit ${short(commit)} too, and its result passes.`;
 }

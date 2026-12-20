@@ -169,6 +169,9 @@ describe('what a reviewer weighs', () => {
       "The project's pipeline reported on commit a1f3c9e too, and its result does not pass.",
     );
     const rerun = piece({ id: 'e3', channel: 'ci', standing: 'accepted', details: { commit: 'a1f3c9e' }, createdAt: 3 });
+    const changed = piece({ ...failing, id: 'e4', createdAt: 4, checks: [{ id: 'verify.dirty_tree', ok: true, note: 'Edited code' }] });
+    expect(pipelineNote({ evidence: [changed, claim] }, claim)).toContain('has not reported');
+    expect(pipelineNote({ evidence: [changed, rerun, claim] }, claim)).toContain('its result passes');
     expect(pipelineNote({ evidence: [rerun, failing, claim] }, claim)).toBe(
       "The project's pipeline reported on commit a1f3c9e too, and its result passes.",
     );

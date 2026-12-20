@@ -10,6 +10,7 @@ import {
   latestVerdict,
   pipelineCommit,
   summarize,
+  unstableRun,
   withRerunCheck,
 } from '../core/proof';
 import { NO_CRITERION } from '../services/receipts';
@@ -80,6 +81,9 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
 
   const criteriaById = new Map(state.criteria.map((c) => [c.id, c]));
   const evidenceById = new Map(state.evidence.map((e) => [e.id, e]));
+  const dirtyRuns = new Set(state.events
+    .filter((event) => event.type === 'evidence.submitted' && event.data['dirtyTree'] === true)
+    .map((event) => event.data['evidenceId']));
 
   // 0. Project settings tampering check (disabling gate or independence directly in state.json)
   for (const [projectId, rawSettings] of Object.entries(state.settings)) {
@@ -271,18 +275,25 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     }
 
     if (!contract || !settings) continue;
-    const currentCommit = pipelineCommit(evidence);
+    const eligible = options.strictGit ? evidence.filter((item) => !unstableRun(item) && !dirtyRuns.has(item.id)) : evidence;
+    const currentCommit = pipelineCommit(eligible);
     const currentDigest = options.trustedKeys ? activeCriteriaDigest(activeCriteria) : null;
     let signedCurrentContract = false;
     let allCriteriaSigned = activeCriteria.length > 0;
 
     for (const criterion of activeCriteria) {
-      const own = evidence.filter((e) => e.criterionId === criterion.id).map((e) => withRerunCheck(e, evidence));
+      const own = eligible.filter((e) => e.criterionId === criterion.id).map((e) => withRerunCheck(e, eligible));
+      if (eligible.length !== evidence.length &&
+          criterionProof(criterion.id, evidence, verdicts, settings.requireIndependent).state === 'proven' &&
+          criterionProof(criterion.id, eligible, verdicts, settings.requireIndependent).state !== 'proven') {
+        add('error', 'git.unstable_run', issueId,
+          `Criterion "${criterion.text}" relies on a run with uncommitted changes. Verify it again on a clean checkout.`);
+      }
 
       // Required cryptographic signatures on every active criterion under --trusted-keys.
       // Always enforces independent verdicts regardless of writable settings.requireIndependent or gateMode.
       if (options.trustedKeys) {
-        const strictProof = criterionProof(criterion.id, evidence, verdicts, true);
+        const strictProof = criterionProof(criterion.id, eligible, verdicts, true);
         if (strictProof.state !== 'proven') {
           allCriteriaSigned = false;
           add(

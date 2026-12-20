@@ -3,7 +3,7 @@ import { checksPassed, runChecks } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
 import { kindFor } from '../core/kinds';
-import { failedNote, highestPassed, isStale, latestVerdict, pipelineCommit, sameCommit, summarize } from '../core/proof';
+import { failedNote, highestPassed, isStale, latestVerdict, pipelineCommit, sameCommit, summarize, unstableRun } from '../core/proof';
 import { Receipt, formatPipelineKey, parseReceipt, projectOfKey } from '../core/receipt';
 import { Criterion, Evidence, ProjectSettings, Verdict } from '../core/types';
 import { IssueInfo, JiraGateway } from '../jira/gateway';
@@ -166,7 +166,7 @@ export class ReceiptService {
     let stored = false;
     let passing = true;
     for (const criterion of criteria) {
-      const own = before.evidence.filter((e) => e.criterionId === criterion.id);
+      const own = before.evidence.filter((e) => e.criterionId === criterion.id && !unstableRun(e));
       const previousPassed = receipt.kind === 'test_run' ? highestPassed(before.evidence, criterion.id, ['ci']) : null;
       const checks = runChecks({
         requiredKind: criterion.requiredKind,
@@ -289,7 +289,7 @@ export class ReceiptService {
   ): Promise<void> {
     const commit = rerun.details.commit ?? '';
     for (const earlier of before.evidence) {
-      if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== rerun.kind) continue;
+      if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== rerun.kind || unstableRun(earlier)) continue;
       if (!earlier.details.commit || !sameCommit(earlier.details.commit, commit)) continue;
       const standing = latestVerdict(earlier.id, before.verdicts);
       if (standing?.decision !== 'accepted' || standing.channel !== 'ci') continue;
@@ -335,7 +335,7 @@ export class ReceiptService {
   ): Promise<void> {
     const commit = restored.details.commit ?? '';
     for (const earlier of before.evidence) {
-      if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== restored.kind || !earlier.checksPassed) continue;
+      if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== restored.kind || !earlier.checksPassed || unstableRun(earlier)) continue;
       if (!earlier.details.commit || !sameCommit(earlier.details.commit, commit)) continue;
       if (!earlier.checks.some((check) => check.id === 'test_run.count_dropped')) continue;
       if (latestVerdict(earlier.id, before.verdicts) !== null) continue;
@@ -376,7 +376,7 @@ export class ReceiptService {
   private async turnAwayClaims(issue: IssueInfo, criterion: Criterion, failing: Evidence, before: ContractBundle): Promise<void> {
     const commit = failing.details.commit ?? '';
     for (const claim of before.evidence) {
-      if (claim.criterionId !== criterion.id || claim.channel === 'ci' || claim.kind !== failing.kind || !claim.checksPassed) continue;
+      if (claim.criterionId !== criterion.id || claim.channel === 'ci' || claim.kind !== failing.kind || !claim.checksPassed || unstableRun(claim)) continue;
       if (!claim.details.commit || !sameCommit(claim.details.commit, commit)) continue;
       if (latestVerdict(claim.id, before.verdicts)?.decision === 'rejected') continue;
       const now = this.now();

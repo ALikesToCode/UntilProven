@@ -113,7 +113,7 @@ untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilp
 ```
 
 - `--audit` checks evidence, decisions and settings against the events in the store. `untilproven audit POD-1 --base origin/main` also lists changed test files and warns about differences between task text and the contract.
-- `--verify-git` requires a clean Git checkout apart from store changes. Test runs and builds that prove a criterion must cite a commit that resolves to `HEAD`.
+- `--verify-git` requires a clean Git checkout apart from store changes. Test runs and builds that prove a criterion must cite a commit that resolves to `HEAD`. Signing a run on edited files cannot satisfy this check. Run it again on the clean commit and sign the new result.
 - `--trusted-keys` requires an independent, signed approval for every active criterion, even when project settings allow self-review or turn off the gate. At least one of those approvals must cover the current set of criteria. Removing a requirement after review can therefore require fresh approval. The gate refuses keyrings inside the store or the Git checkout. Protect the external keyring from edits.
 
 Any of these options makes an empty selection an error. `UNTILPROVEN_TRUSTED_KEYS` can supply the keyring path. `show` displays the recorded decisions and signature labels. Use the gate above to verify them.
@@ -190,11 +190,13 @@ A local pass waits for another reviewer. Exit 0 from `verify` means the evidence
 
 For pipeline results, enable `untilproven settings POD --pipeline-only on` to reject self-reported tests and builds. A project owner can create the receipt key with `untilproven pipeline-key POD create`. Store the result as `UNTILPROVEN_PIPELINE_KEY` in the trusted job. A noninteractive job using `verify` also needs `UNTILPROVEN_ALLOW_NONINTERACTIVE=1`.
 
-With a valid project key, `verify` compares Git before and after the command. A changed checkout or a drop in passing tests holds the result for review. A failed rerun on the same revision retires the earlier pipeline pass for that criterion and evidence kind. A fresh signed pass can restore proof.
+`verify` compares Git before and after the command. It discards the result if HEAD changes. A run on edited files stays in the history for review. It cannot change the pipeline result for a commit or set the expected test count.
+
+On a clean checkout, a drop in passing tests holds the result for review. A failed pipeline rerun on the same revision retires the earlier pipeline pass for that criterion and evidence kind. A fresh signed pass can restore proof.
 
 If the task, contract, evidence, verdicts, project settings or pipeline key change during a check, `verify` discards the result. Review the changes before running the check again. Updates to other tasks can proceed.
 
-If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Check that the runner produced the file.
+If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Include a unique `run` for each execution so a fresh pass after a failure can be distinguished from a replay of the old receipt. Reuse that value for delivery retries. Check that the runner produced the file.
 
 ## Sign a review
 

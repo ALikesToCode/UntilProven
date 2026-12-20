@@ -7,7 +7,7 @@ import type {
   RequiredKind,
 } from '../core/types';
 import type { GraphFinding } from '../core/graph';
-import { PASS_MINUTES, awaitsReview } from '../core/proof';
+import { PASS_MINUTES, awaitsReview, pipelineComparisonNote } from '../core/proof';
 import type { ContractView, CriterionView, EvidenceView, HistoryEntry } from '../services/view';
 import { GUIDE_STEPS, GUIDE_WORKFLOW } from '../core/sample';
 
@@ -132,29 +132,8 @@ export function sourceBadge(evidence: Pick<EvidenceView, 'channel'> & { details?
   }
 }
 
-const sameCommitId = (a: string, b: string): boolean => {
-  const left = a.trim().toLowerCase();
-  const right = b.trim().toLowerCase();
-  return left.length >= 7 && right.length >= 7 ? left.startsWith(right) || right.startsWith(left) : left === right;
-};
-
-/**
- * What the project's pipeline says about the commit a piece of evidence names. This is
- * the first thing a reviewer needs for a test run or a build that someone else reported.
- * Null when there is nothing to say: the evidence is the pipeline's own, or it is of a
- * kind a pipeline does not report.
- */
 export function pipelineNote(criterion: Pick<CriterionView, 'evidence'>, evidence: Pick<EvidenceView, 'id' | 'kind' | 'channel' | 'details'>): string | null {
-  if (evidence.channel === 'ci' || (evidence.kind !== 'test_run' && evidence.kind !== 'build')) return null;
-  const commit = evidence.details.commit;
-  if (!commit) return 'This names no commit, so no pipeline result can be set against it. It is the word of whoever sent it.';
-  const reported = criterion.evidence
-    .filter((other) => other.channel === 'ci' && other.kind === evidence.kind && other.details.commit && sameCommitId(other.details.commit, commit))
-    .sort((a, b) => b.createdAt - a.createdAt)[0];
-  if (!reported) return `The project's pipeline has not reported on commit ${shortCommit(commit)}. This is the word of whoever sent it.`;
-  return reported.standing === 'failed_checks'
-    ? `The project's pipeline reported on commit ${shortCommit(commit)} too, and its result does not pass.`
-    : `The project's pipeline reported on commit ${shortCommit(commit)} too, and its result passes.`;
+  return pipelineComparisonNote(criterion.evidence, evidence);
 }
 
 export interface Blocker {

@@ -1,5 +1,5 @@
 import { WARNING_CHECK_IDS } from '../core/checks';
-import { pipelineComparisonNote } from '../core/proof';
+import { pipelineComparisonNote, unstableRun } from '../core/proof';
 import { ContractView, CriterionView, EvidenceView } from '../services/view';
 import { AuditReport } from './audit';
 import { GitRepoState, inspectEvidenceGit } from './git';
@@ -82,6 +82,7 @@ const STATE: Record<CriterionView['state'], string> = {
 
 export function evidenceSource(evidence: EvidenceView): string {
   if (evidence.channel === 'ci') {
+    if (unstableRun(evidence)) return 'pipeline [changed checkout, review only]';
     return 'pipeline [reported result]';
   }
   if (evidence.channel === 'agent') {
@@ -111,17 +112,7 @@ export function evidenceLines(
   for (const check of evidence.checks.filter((c) => !c.ok)) lines.push(`      check failed: ${check.note}`);
   for (const check of evidence.checks.filter((c) => c.ok && WARNING_CHECK_IDS.has(c.id))) lines.push(`      warning: ${check.note}`);
   if (options.criterionEvidence) {
-    const note = pipelineComparisonNote(
-      options.criterionEvidence.map((item) => ({
-        id: item.id,
-        kind: item.kind,
-        channel: item.channel,
-        details: item.details,
-        createdAt: item.createdAt,
-        checksPassed: item.standing !== 'failed_checks',
-      })),
-      evidence,
-    );
+    const note = pipelineComparisonNote(options.criterionEvidence, evidence);
     if (note) lines.push(`      pipeline: ${note}`);
   }
   if (options.repo && (evidence.standing === 'pending' || evidence.standing === 'accepted' || evidence.standing === 'self_accepted')) {

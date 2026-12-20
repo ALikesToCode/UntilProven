@@ -5,7 +5,7 @@ import { checksPassed, runChecks, sanitizeDetails } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
 import { kindFor } from '../core/kinds';
-import { failedNote, highestPassed, latestVerdict, pipelineCommit, pipelineFailureFor, sameCommit, summarize } from '../core/proof';
+import { failedNote, highestPassed, latestVerdict, pipelineCommit, pipelineFailureFor, sameCommit, summarize, unstableRun } from '../core/proof';
 import { projectOfKey } from '../core/receipt';
 import { Criterion, Evidence, EvidenceDetails, Verdict } from '../core/types';
 import { IssueInfo } from '../jira/gateway';
@@ -151,13 +151,15 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
 
   const repoAfter = inspectRepo(options.cwd);
   const digestAfter = repoAfter ? workingTreeDigest(repoAfter.root) : null;
-  if (authenticatedPipeline && (!repoAfter?.head || !digestAfter || repoAfter.root !== repoBefore?.root)) {
+  if (repoBefore?.root !== repoAfter?.root || (authenticatedPipeline && (!repoAfter?.head || !digestAfter))) {
     throw new PodError('invalid', 'Could not confirm the original Git checkout after verification. Run the check again.');
   }
-  const commit = repoAfter?.head ?? commitBefore;
-  const headChangedDuringRun = Boolean(repoBefore?.head !== repoAfter?.head);
-  const treeChangedDuringRun = Boolean(digestBefore !== null && digestAfter !== null && digestBefore !== digestAfter);
-  const dirtyTree = Boolean(repoBefore?.dirty || repoAfter?.dirty || headChangedDuringRun || treeChangedDuringRun);
+  if (repoBefore?.head !== repoAfter?.head) {
+    throw new PodError('invalid', 'Git HEAD changed during verification. Run the check again on the intended commit.');
+  }
+  const commit = commitBefore;
+  const treeChangedDuringRun = digestBefore !== digestAfter;
+  const dirtyTree = Boolean(repoBefore?.dirty || repoAfter?.dirty || treeChangedDuringRun);
 
   let details: EvidenceDetails;
   let summary: string;
@@ -215,8 +217,8 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
   }
   if (dirtyTree) {
     const reason =
-      headChangedDuringRun || treeChangedDuringRun
-        ? 'Working tree or git HEAD changed while the verification command ran. Commit changes and re-verify on a clean tree.'
+      treeChangedDuringRun
+        ? 'Working tree changed while the verification command ran. Commit changes and re-verify on a clean tree.'
         : `Working tree had ${(repoAfter ?? repoBefore)!.changedCodeFiles.length} uncommitted code change${(repoAfter ?? repoBefore)!.changedCodeFiles.length === 1 ? '' : 's'} during verification. Commit changes and re-verify before closing.`;
     checks.push({ id: 'verify.dirty_tree', ok: true, note: reason });
   }
@@ -258,8 +260,9 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     },
   };
 
-  const decisions = authenticatedPipeline
-    ? pipelineDecisions(evidence, before, settings.pipelineProves && !dirtyTree, countDropped ? previousPassed : null, now)
+  const cleanPipeline = authenticatedPipeline && !dirtyTree;
+  const decisions = cleanPipeline
+    ? pipelineDecisions(evidence, before, settings.pipelineProves, countDropped ? previousPassed : null, now)
     : [];
   const verdict = decisions.find((decision) => decision.evidenceId === evidence.id) ?? null;
   const events = decisions.map((decision) => verdictEvent(issue.projectId, criterion, decision));
@@ -268,7 +271,7 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
   }
   app.store.recordVerification(input, evidence, decisions, [submitted, ...events]);
 
-  await settleAfterVerify(app, issue, before, authenticatedPipeline ? (commit ?? null) : null, settings.requireIndependent, now);
+  await settleAfterVerify(app, issue, before, cleanPipeline ? (commit ?? null) : null, settings.requireIndependent, now);
   return {
     issueKey: issue.key,
     criterion,
@@ -313,7 +316,7 @@ function pipelineDecisions(
   if (!commit) return [];
   const decisions: Verdict[] = [];
   for (const prior of before.evidence) {
-    if (prior.criterionId !== run.criterionId || prior.kind !== run.kind) continue;
+    if (prior.criterionId !== run.criterionId || prior.kind !== run.kind || unstableRun(prior)) continue;
     if (!prior.details.commit || !sameCommit(prior.details.commit, commit)) continue;
     const standing = latestVerdict(prior.id, before.verdicts);
     if (run.checksPassed) {

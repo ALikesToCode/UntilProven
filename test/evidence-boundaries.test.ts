@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CheckInput, checksPassed, runChecks } from '../src/core/checks';
-import { isStale } from '../src/core/proof';
+import { isStale, pipelineCommit, pipelineResultFor } from '../src/core/proof';
 import { openLocal } from '../src/local/app';
 import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { State } from '../src/local/file-store';
@@ -333,6 +333,76 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect((await cli(strictGate)).code).toBe(EXIT.notProven);
     expect((await verify(true, true)).code).toBe(EXIT.ok);
     expect((await cli(strictGate)).code).toBe(EXIT.ok);
+  });
+
+  it('does not let a failing run on modified code reject or retire earlier proof for the clean revision', async () => {
+    const { criterionId, head } = await setupTask();
+    const pipeline = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const check = (script: string, key?: string) => cli(
+      ['verify', 'POD-1', criterionId, '--json', '--', process.execPath, '-e', script],
+      { as: 'dana', env: { UNTILPROVEN_PIPELINE_KEY: key } },
+    );
+    const pass = "console.log('# pass 4\\n# fail 0')";
+    const local = JSON.parse((await check(pass)).out);
+    expect((await cli(['accept', local.evidenceId])).code).toBe(EXIT.ok);
+    const dirtyFail = "require('node:fs').appendFileSync('app.js', '// changed'); process.exit(1)";
+    const failed = await check(dirtyFail, pipeline);
+    expect(failed.code).toBe(EXIT.notProven);
+    const store = openLocal(join(workDir, '.untilproven')).store;
+    expect(store.read().verdicts).toHaveLength(1);
+    expect(pipelineCommit(store.read().evidence)).toBeNull();
+    expect((await cli(['gate', 'POD-1'])).code).toBe(EXIT.ok);
+    git(workDir, 'restore', 'app.js');
+    const clean = JSON.parse((await check(pass, pipeline)).out);
+    expect(clean.proven).toBe(true);
+    expect((await check(dirtyFail, pipeline)).code).toBe(EXIT.notProven);
+    const history = store.read();
+    expect(history.verdicts).toHaveLength(2);
+    expect(pipelineResultFor(history.evidence, criterionId, 'test_run', head)?.id).toBe(clean.evidenceId);
+    git(workDir, 'restore', 'app.js');
+    expect((await cli(['gate', 'POD-1', '--audit', '--verify-git'])).code).toBe(EXIT.ok);
+  });
+
+  it('discards a run that changes HEAD without assigning its failure to either revision', async () => {
+    const { criterionId, head } = await setupTask();
+    const key = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    git(workDir, 'commit', '--allow-empty', '-m', 'Another revision');
+    const command = `require('node:child_process').execFileSync('git', ['switch', '--detach', '${head}']); process.exit(1)`;
+    const result = await cli(['verify', 'POD-1', criterionId, '--key', key, '--', process.execPath, '-e', command]);
+    expect(git(workDir, 'rev-parse', 'HEAD')).toBe(head);
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain('HEAD changed');
+    expect(openLocal(join(workDir, '.untilproven')).store.read().evidence).toEqual([]);
+  });
+
+  it('requires clean evidence for the Git gate even after a reviewer signs a dirty run', async () => {
+    const { criterionId } = await setupTask();
+    const key = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const priv = join(externalDir, 'private.key');
+    const pub = join(externalDir, 'keys.json');
+    expect((await cli(['keygen', '--out', priv, '--pub', pub])).code).toBe(EXIT.ok);
+    const check = (script: string, sign = false) => cli(
+      ['verify', 'POD-1', criterionId, '--json', '--', process.execPath, '-e', script],
+      { env: { UNTILPROVEN_PIPELINE_KEY: key, UNTILPROVEN_SIGNING_KEY: sign ? priv : undefined } },
+    );
+    const dirty = JSON.parse((await check("require('fs').appendFileSync('app.js', '// change'); console.log('# pass 99\\n# fail 0')")).out);
+    git(workDir, 'restore', 'app.js');
+    expect((await cli(['accept', dirty.evidenceId, '--sign-key', priv])).code).toBe(EXIT.ok);
+    const gitGate = ['gate', 'POD-1', '--verify-git'];
+    const strict = [...gitGate, '--audit', '--trusted-keys', pub];
+    const result = await cli(gitGate);
+    expect(result.code).toBe(EXIT.notProven);
+    expect(result.out).toContain('Verify it again on a clean checkout');
+    const audit = await cli(['audit', 'POD-1', '--verify-git', '--json']);
+    expect(audit.code).toBe(EXIT.notProven);
+    expect(JSON.parse(audit.out).findings).toContainEqual(expect.objectContaining({ code: 'git.unstable_run', severity: 'error' }));
+    expect((await cli(strict)).code).toBe(EXIT.notProven);
+    const pass = "console.log('# pass 4\\n# fail 0')";
+    expect(JSON.parse((await check(pass)).out).proven).toBe(true);
+    expect((await cli(gitGate)).code).toBe(EXIT.ok);
+    expect((await cli(strict)).code).toBe(EXIT.notProven);
+    expect(JSON.parse((await check(pass, true)).out).proven).toBe(true);
+    expect((await cli(strict)).code).toBe(EXIT.ok);
   });
 
   it('prevents ordinary local verify or manual pass counts from becoming trusted CI proof, and holds dirty/mutated trees', async () => {
