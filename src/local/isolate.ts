@@ -13,7 +13,7 @@ export interface IsolatedResult {
 function runOffline(source: string, command: string[]) {
   const args = [
     '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session',
-    '--cap-drop', 'ALL', '--clearenv', '--hostname', 'untilproven',
+    '--cap-drop', 'ALL', '--clearenv', '--hostname', 'untilproven', '--json-status-fd', '3',
     '--ro-bind', '/usr/bin', '/usr/bin', '--ro-bind', '/usr/lib', '/usr/lib',
     '--ro-bind-try', '/usr/lib64', '/usr/lib64', '--ro-bind-try', '/usr/share/nodejs', '/usr/share/nodejs',
     '--symlink', 'usr/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
@@ -23,7 +23,7 @@ function runOffline(source: string, command: string[]) {
     '--', ...command,
   ];
   const child = spawnSync('/usr/bin/bwrap', args, {
-    cwd: '/', env: {}, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8',
+    cwd: '/', env: {}, stdio: ['ignore', 'pipe', 'pipe', 'pipe'], encoding: 'utf8',
     timeout: 60_000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
   });
   if (child.error || child.status === null) {
@@ -33,7 +33,9 @@ function runOffline(source: string, command: string[]) {
     }
     throw new PodError('invalid', 'Cannot run the isolated command. Check Bubblewrap at /usr/bin/bwrap and Linux user namespaces.');
   }
-  if (child.status !== 0 && child.stderr.startsWith('bwrap:')) {
+  // Only Bubblewrap's status pipe can tell us that exec succeeded. The program owns stderr.
+  const status = child.output[3]?.trim().split('\n').at(-1);
+  if (!status || JSON.parse(status)?.['exit-code'] !== child.status) {
     throw new PodError('invalid', 'Bubblewrap could not run the command. Check namespace permissions and the executable under /usr/bin.');
   }
   return { exitCode: child.status, stdout: child.stdout, stderr: child.stderr };

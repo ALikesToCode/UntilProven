@@ -120,8 +120,12 @@ describe('offline checks of selected committed files', () => {
     const failed = await cli([...flags, 'sh', '-c', 'test ! -e /tmp/scratch || exit 8; echo bad >&2; exit 12']);
     expect(failed.code).toBe(EXIT.notProven);
     expect(JSON.parse(failed.out)).toMatchObject({ exitCode: 12, stdout: '', stderr: 'bad\n' });
+    const misleading = await cli([...flags, 'sh', '-c', 'echo "bwrap: synthetic" >&2; exit 1']);
+    expect(misleading.code).toBe(EXIT.notProven);
+    expect(JSON.parse(misleading.out)).toMatchObject({ exitCode: 1, stderr: 'bwrap: synthetic\n' });
     const missing = await cli([...flags, 'no-such-check-command']);
-    expect(missing.code).not.toBe(EXIT.ok);
+    expect(missing.code).toBe(EXIT.error);
+    expect(missing.out).toBe('');
     const excessive = await cli([...flags, 'head', '-c', '1048577', '/dev/zero']);
     expect(excessive.code).toBe(EXIT.error);
     expect(excessive.err).toContain('1 MiB');
