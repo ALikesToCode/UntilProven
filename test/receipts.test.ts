@@ -465,6 +465,75 @@ describe('delivery retries with explicit execution ids', () => {
   });
 });
 
+describe('the expected test count after review', () => {
+  const send = async (revision: string, passed: number) => {
+    const result = await receipts.accept(key, body({ commit: revision.repeat(40), run: revision, passed }));
+    expect(result.outcome).toBe('recorded');
+    return (await view()).criteria[0]!;
+  };
+
+  it('uses a confirmed count across commits and still notices the next drop', async () => {
+    await send('a', 43);
+    const held = await send('b', 30);
+    const id = held.evidence[0]!.id;
+    expect(held.state).toBe('submitted');
+    await contracts.recordVerdict('MOBL-1', ALICE, { evidenceId: id, decision: 'accepted', reason: 'The suites were consolidated.' });
+    expect((await send('c', 30)).state).toBe('proven');
+    const smaller = await send('d', 29);
+    expect(smaller.state).toBe('submitted');
+    expect(smaller.evidence[0]!.checks).toContainEqual(expect.objectContaining({
+      id: 'test_run.count_dropped', note: expect.stringContaining('29 instead of 30'),
+    }));
+    expect((await send('e', 55)).state).toBe('proven');
+    expect((await send('f', 30)).state).toBe('submitted');
+  });
+
+  it('does not let a rejected high count displace a valid earlier count', async () => {
+    await send('a', 30);
+    const inflated = await send('b', 300);
+    await contracts.recordVerdict('MOBL-1', ALICE, {
+      evidenceId: inflated.evidence[0]!.id, decision: 'rejected', reason: 'A shard was counted ten times.',
+    });
+    expect((await send('c', 30)).state).toBe('proven');
+    expect((await send('d', 29)).state).toBe('submitted');
+  });
+
+  it('keeps the earlier count after a rejected drop or an unreviewed rerun', async () => {
+    await send('a', 43);
+    const held = await send('b', 30);
+    await contracts.recordVerdict('MOBL-1', ALICE, {
+      evidenceId: held.evidence[0]!.id, decision: 'rejected', reason: 'Missing integration tests.',
+    });
+    expect((await send('c', 30)).state).toBe('submitted');
+    expect((await send('d', 30)).state).toBe('submitted');
+  });
+
+  it('honours withdrawal of a confirmation before the next execution', async () => {
+    await send('a', 43);
+    const evidenceId = (await send('b', 30)).evidence[0]!.id;
+    await contracts.recordVerdict('MOBL-1', ALICE, { evidenceId, decision: 'accepted' });
+    await contracts.recordVerdict('MOBL-1', ALICE, { evidenceId, decision: 'rejected', reason: 'Found missing checks.' });
+    expect((await send('c', 30)).state).toBe('submitted');
+  });
+
+  it('keeps a newer high count when a person reviews an older run late', async () => {
+    await send('a', 43);
+    const evidenceId = (await send('b', 30)).evidence[0]!.id;
+    await receipts.accept(key, body({ commit: B, run: 'recovery', passed: 55 }));
+    await contracts.recordVerdict('MOBL-1', ALICE, { evidenceId, decision: 'accepted' });
+    expect((await send('c', 43)).state).toBe('submitted');
+  });
+
+  it('does not treat an automated review as a new expected count', async () => {
+    await send('a', 43);
+    const evidenceId = (await send('b', 30)).evidence[0]!.id;
+    await contracts.recordVerdict('MOBL-1', { accountId: 'alice', via: 'verifier' }, {
+      evidenceId, decision: 'accepted', reason: 'All remaining checks passed.',
+    });
+    expect((await send('c', 30)).state).toBe('submitted');
+  });
+});
+
 describe('what a coding agent is told', () => {
   it('learns the commit, that its proof went stale, and what only the pipeline can prove', async () => {
     const { toAgentContract } = await import('../src/services/agent');

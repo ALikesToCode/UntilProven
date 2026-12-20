@@ -192,7 +192,7 @@ Evidence that an agent or a person submits is their own word. A test run they re
 
 What follows from it:
 
-- **A passing result proves its criterion without a person unless the test count dropped.** A failing run is stored and proves nothing. If a passing test run passes fewer tests than an earlier passing run on the same criterion, the app warns that tests may have been dropped or weakened and holds the result for a person to review instead of auto-proving it. A project can also ask for a person's review on every pipeline run.
+- **A smaller test suite needs review.** If 30 tests pass where 43 passed before, the pipeline holds the result for review. When a person confirms that 30 is correct, the next run with 30 can pass automatically. A drop to 29 needs review again. A failed run proves nothing. A project can also require review on every pipeline run.
 - **Proof is bound to a commit.** When the pipeline reports a newer commit, evidence about an earlier commit shows as "Earlier commit" and stops counting. Its criterion is open again, and the done gate says so. This also covers what an agent submitted with a commit.
 - **The pipeline's word beats a claim about the same commit.** When the pipeline reports a commit as failing, the app turns away a test run or a build that an agent or a person reported as passing for that commit, and gives the pipeline's result as the reason.
 - **A project can take test runs and builds only from the pipeline.** With that rule on, the app turns away a test run that an agent or a person reports, and says why.

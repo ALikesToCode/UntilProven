@@ -22,6 +22,7 @@ import {
 } from '@forge/react';
 import { graphCovers } from '../../core/graph';
 import type { GraphNote } from '../../core/graph';
+import { countReviewNote } from '../../core/proof';
 import type { ContractView, CriterionView, EvidenceView } from '../../services/view';
 import { api, messageOf } from '../api';
 import { GRAPH_FINDING, KIND, STANDING, channelLine, detailLines, pipelineNote, sourceBadge } from '../text';
@@ -49,6 +50,7 @@ export const ReviewModal = ({ criterion, evidence, canAdmin = false, onClose, on
   const standing = STANDING[evidence.standing];
   const source = sourceBadge(evidence);
   const fromPipeline = pipelineNote(criterion, evidence);
+  const reviewNote = evidence.canAccept && countReviewNote(evidence);
 
   // For a pull request or a build, ask what Jira itself links to the work item.
   // The answer is an extra: when the graph is silent the dialog says so and goes on without it.
@@ -150,6 +152,9 @@ export const ReviewModal = ({ criterion, evidence, canAdmin = false, onClose, on
                   {check.note}
                 </Line>
               ))}
+              {reviewNote && (
+                <Line size="small" color="color.text.warning">{reviewNote}</Line>
+              )}
               <Line size="small" color="color.text.subtlest">
                 These only show the evidence is well-formed. Whether it proves the criterion is your call.
               </Line>

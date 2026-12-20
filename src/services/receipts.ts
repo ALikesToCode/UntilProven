@@ -174,7 +174,7 @@ export class ReceiptService {
       // A retry can finish delivery to an existing criterion. It cannot prove a
       // requirement added after the run or change a verdict on that execution.
       if (prior && (criterion.createdAt >= prior.createdAt || own.some(matchesReceipt))) continue;
-      const previousPassed = receipt.kind === 'test_run' ? highestPassed(before.evidence, criterion.id, ['ci']) : null;
+      const previousPassed = receipt.kind === 'test_run' ? highestPassed(before.evidence, criterion.id, ['ci'], before.verdicts) : null;
       const checks = runChecks({
         requiredKind: criterion.requiredKind,
         kind: receipt.kind,

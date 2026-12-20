@@ -245,7 +245,7 @@ export class ContractService {
     const otherUrls = bundle.evidence.flatMap((e) => (e.criterionId !== criterion.id && e.url ? [e.url] : []));
     // The pipeline's word on a commit stands against anyone else's word on the same commit.
     const currentCommit = pipelineCommit(bundle.evidence);
-    const previousPassed = kind === 'test_run' ? highestPassed(bundle.evidence, criterion.id) : null;
+    const previousPassed = kind === 'test_run' ? highestPassed(bundle.evidence, criterion.id, undefined, bundle.verdicts) : null;
     const checks = runChecks({
       requiredKind: criterion.requiredKind,
       kind,

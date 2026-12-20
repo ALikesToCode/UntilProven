@@ -1,5 +1,5 @@
 import { WARNING_CHECK_IDS } from '../core/checks';
-import { pipelineComparisonNote, unstableRun } from '../core/proof';
+import { countReviewNote, pipelineComparisonNote, unstableRun } from '../core/proof';
 import { ContractView, CriterionView, EvidenceView } from '../services/view';
 import { AuditReport } from './audit';
 import { GitRepoState, inspectEvidenceGit } from './git';
@@ -111,6 +111,8 @@ export function evidenceLines(
   if (details.text) lines.push(...details.text.split('\n').map((line) => `      | ${line}`));
   for (const check of evidence.checks.filter((c) => !c.ok)) lines.push(`      check failed: ${check.note}`);
   for (const check of evidence.checks.filter((c) => c.ok && WARNING_CHECK_IDS.has(c.id))) lines.push(`      warning: ${check.note}`);
+  const reviewNote = evidence.canAccept && countReviewNote(evidence);
+  if (reviewNote) lines.push(`      ${reviewNote}`);
   if (options.criterionEvidence) {
     const note = pipelineComparisonNote(options.criterionEvidence, evidence);
     if (note) lines.push(`      pipeline: ${note}`);

@@ -198,7 +198,9 @@ For pipeline results, enable `untilproven settings POD --pipeline-only on` to re
 
 Use a full checkout for `verify` and `--verify-git`. Both stop when a tracked path outside the store has the [assume-unchanged or skip-worktree flag](https://git-scm.com/docs/git-ls-files). These flags can hide edits from Git status. UntilProven leaves the index flags alone.
 
-On a clean checkout, a drop in passing tests holds the result for review. A failed pipeline rerun on the same revision retires the earlier pipeline pass for that criterion and evidence kind. A fresh signed pass can restore proof.
+On a clean checkout, a drop in passing tests holds the result for review. If a person accepts the smaller suite, its count becomes the new minimum for that criterion. A higher count reported since that run raises the minimum again. Rejecting an incorrect count removes it from the comparison. A retry or an automatic decision cannot lower the minimum.
+
+When the full suite passes again on the same commit, the pipeline takes the earlier drop out of the review queue. A failed pipeline rerun on the same revision retires the earlier pipeline pass for that criterion and evidence kind. A fresh signed pass can restore proof.
 
 If the task, contract, evidence, verdicts, project settings or pipeline key change during a check, `verify` discards the result. Review the changes before running the check again. Updates to other tasks can proceed.
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openLocal } from '../src/local/app';
 import { EXIT, run } from '../src/local/cli';
+import { evidenceLines } from '../src/local/format';
 import { git } from './helpers/git';
 
 let dir: string;
@@ -55,11 +56,26 @@ async function verify(passed: number) {
 }
 
 describe('pipeline reruns on a clean checkout', () => {
+  it('requires a person to confirm a smaller suite before later revisions can use that count', async () => {
+    await verify(43);
+    expect((await verify(30)).state).toBe('submitted');
+    const second = await verify(30);
+    expect(second.state).toBe('submitted');
+    await cli('accept', second.evidence[0].id, '--reason', 'Duplicate checks were consolidated.');
+    git(cwd, 'commit', '--allow-empty', '-m', 'Second revision');
+    expect((await verify(30)).state).toBe('proven');
+    git(cwd, 'commit', '--allow-empty', '-m', 'Third revision');
+    expect((await verify(29)).state).toBe('submitted');
+  });
+
   it('removes a held drop from the review queue when the full suite recovers', async () => {
-    expect((await verify(43)).state).toBe('proven');
+    const original = await verify(43);
+    expect(original.state).toBe('proven');
+    expect(evidenceLines(original.evidence[0]).join('\n')).not.toContain('confirms the smaller suite');
     expect((await verify(12)).state).toBe('submitted');
     const [held] = await cli('review', 'POD-1');
     expect(held.evidence.details.passed).toBe(12);
+    expect(evidenceLines(held.evidence).join('\n')).toContain('confirms the smaller suite');
     const recovered = await verify(43);
     expect(recovered.state).toBe('proven');
     expect(recovered.evidence[1]).toMatchObject({

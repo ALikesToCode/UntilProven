@@ -200,7 +200,9 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     summary = `${authenticatedPipeline ? 'Pipeline' : 'Local'} build on ${short}: ${status}, exit ${exitCode}`;
   }
 
-  const previousPassed = kind === 'test_run' ? highestPassed(before.evidence, criterion.id, authenticatedPipeline ? ['ci'] : undefined) : null;
+  const previousPassed = kind === 'test_run'
+    ? highestPassed(before.evidence, criterion.id, authenticatedPipeline ? ['ci'] : undefined, before.verdicts)
+    : null;
   const checks = runChecks({
     requiredKind: criterion.requiredKind,
     kind,

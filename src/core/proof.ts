@@ -47,14 +47,17 @@ export function attestationIndependent(attesterAccountId: string | null, assigne
   return attesterAccountId !== assigneeAccountId;
 }
 
+function laterVerdict(candidate: Verdict, previous: Verdict | null | undefined): boolean {
+  return !previous || candidate.createdAt > previous.createdAt ||
+    (candidate.createdAt === previous.createdAt && candidate.id > previous.id);
+}
+
 /** The verdict that currently stands for a piece of evidence: the newest one. */
 export function latestVerdict(evidenceId: string, verdicts: Verdict[]): Verdict | null {
   let latest: Verdict | null = null;
   for (const verdict of verdicts) {
     if (verdict.evidenceId !== evidenceId) continue;
-    if (!latest || verdict.createdAt > latest.createdAt || (verdict.createdAt === latest.createdAt && verdict.id > latest.id)) {
-      latest = verdict;
-    }
+    if (laterVerdict(verdict, latest)) latest = verdict;
   }
   return latest;
 }
@@ -134,23 +137,49 @@ export function failedNote(evidence: Pick<Evidence, 'checks' | 'summary'>): stri
   return evidence.checks.find((check) => !check.ok)?.note ?? evidence.summary;
 }
 
-/**
- * The highest passed-test count seen in an earlier passing test run for this criterion,
- * or null when there is none. Used to catch a run whose test suite shrank or had tests
- * skipped/deleted compared to an earlier pass.
- */
+type TestResult = Pick<Evidence, 'channel' | 'kind' | 'checks' | 'details'>;
+
+export function pipelineCountDrop(item: TestResult): boolean {
+  return item.channel === 'ci' && item.kind === 'test_run' && !unstableRun(item) &&
+    item.checks.some(check => check.ok && check.id === 'test_run.count_dropped');
+}
+
+export function countReviewNote(item: TestResult): string | null {
+  if (!pipelineCountDrop(item)) return null;
+  return `Accepting this run confirms the smaller suite. Future runs must match its count (${item.details.passed}) or any higher count reported since.`;
+}
+
+/** A person can confirm a smaller suite. Count from that run, so reviewing it
+ * late cannot erase a higher count reported in the meantime. A pipeline's own
+ * rejection during a hold never lowers the count. */
 export function highestPassed(
   evidence: Evidence[],
   criterionId: string,
   channels?: readonly EvidenceChannel[],
+  verdicts: Verdict[] = [],
 ): number | null {
-  let highest: number | null = null;
+  const latest = new Map<string, Verdict>();
+  for (const verdict of verdicts) {
+    if (verdict.criterionId !== criterionId || !laterVerdict(verdict, latest.get(verdict.evidenceId))) continue;
+    latest.set(verdict.evidenceId, verdict);
+  }
+  let confirmedAt = -Infinity;
+  const runs: Array<{ passed: number; at: number }> = [];
   for (const item of evidence) {
     if (item.criterionId !== criterionId || item.kind !== 'test_run' || !item.checksPassed || unstableRun(item)) continue;
     if (channels && !channels.includes(item.channel)) continue;
     const { passed, failed } = item.details;
     if (typeof passed !== 'number' || passed < 1 || (failed ?? 0) > 0) continue;
-    if (highest === null || passed > highest) highest = passed;
+    const review = latest.get(item.id);
+    if (item.channel === 'ci' && review?.channel === 'ui' && review.independent && review.actorAccountId) {
+      if (review.decision === 'rejected') continue;
+      if (review.decision === 'accepted' && pipelineCountDrop(item)) confirmedAt = Math.max(confirmedAt, item.createdAt);
+    }
+    runs.push({ passed, at: item.createdAt });
+  }
+  let highest: number | null = null;
+  for (const run of runs) {
+    if (run.at >= confirmedAt && (highest === null || run.passed > highest)) highest = run.passed;
   }
   return highest;
 }
