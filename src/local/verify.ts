@@ -24,8 +24,8 @@ import { GitRepoState, inspectRepo, workingTreeDigest } from './git';
  *    never auto-proves as `channel: 'ci'` (nor bypasses `pipelineOnly`).
  *  - With a valid project pipeline key (verified against the project's stored key hash),
  *    `verify` records `channel: 'ci'` evidence and can auto-prove only when `pipelineProves`
- *    is enabled, no test-count drop occurred, and the working tree was clean both before
- *    and throughout command execution.
+ *    is enabled, no test-count drop occurred, and Git reported the same clean revision
+ *    before and after the command.
  */
 
 export interface ParsedTestCounts {
@@ -223,6 +223,9 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
   const repoBefore = inspectRepo(options.cwd);
   const digestBefore = repoBefore ? workingTreeDigest(repoBefore.root) : null;
   const commitBefore = repoBefore?.head ?? undefined;
+  if (authenticatedPipeline && (!commitBefore || !digestBefore)) {
+    throw new PodError('invalid', 'Pipeline verification needs a Git checkout with a readable commit and working tree.');
+  }
   const url = options.url?.trim() || null;
 
   if (kind === 'build' && !commitBefore && !url) {
@@ -246,6 +249,9 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
 
   const repoAfter = inspectRepo(options.cwd);
   const digestAfter = repoAfter ? workingTreeDigest(repoAfter.root) : null;
+  if (authenticatedPipeline && (!repoAfter?.head || !digestAfter || repoAfter.root !== repoBefore?.root)) {
+    throw new PodError('invalid', 'Could not confirm the original Git checkout after verification. Run the check again.');
+  }
   const commit = repoAfter?.head ?? commitBefore;
   const headChangedDuringRun = Boolean(repoBefore?.head !== repoAfter?.head);
   const treeChangedDuringRun = Boolean(digestBefore !== null && digestAfter !== null && digestBefore !== digestAfter);

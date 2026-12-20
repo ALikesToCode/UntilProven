@@ -1,4 +1,5 @@
 import { checksPassed, runChecks } from '../core/checks';
+import { PodError } from '../core/errors';
 import { extractCriteria } from '../core/extract';
 import {
   attestationIndependent,
@@ -195,8 +196,9 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
 
   // 4. Per-task drift, closed-without-proof, signatures on proving verdicts, and git checks
   const repo: GitRepoState | null = inspectRepo(options.cwd);
+  if (options.strictGit && !repo?.head) throw new PodError('invalid', '--verify-git requires a Git checkout with a readable HEAD commit.');
   const baseDiff = repo && options.baseRef ? diffFromBase(repo.root, options.baseRef) : null;
-  if (repo && options.baseRef && !baseDiff) {
+  if (options.baseRef != null && !baseDiff) {
     add('error', 'git.invalid_base', null, `Base git ref "${options.baseRef}" could not be resolved.`);
   }
   if (repo && options.strictGit && repo.dirty) {

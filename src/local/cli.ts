@@ -444,7 +444,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     const repo = inspectRepo(ctx.io.cwd);
     const baseRef = flag(ctx.args, 'base');
     const baseDiff = repo && baseRef ? diffFromBase(repo.root, baseRef) : null;
-    if (repo && baseRef && !baseDiff) throw new UsageError(`Base git ref "${baseRef}" could not be resolved.`);
+    if (baseRef !== undefined && !baseDiff) throw new UsageError(`Base git ref "${baseRef}" could not be resolved.`);
     const waiting = [];
     const lines: string[] = [];
     if (baseDiff) {
@@ -485,9 +485,6 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     const keys = ctx.args.positional.slice(1);
     const trustedKeys = loadExternalTrustedKeys(ctx);
     const verifyGit = has(ctx.args, 'verify-git');
-    if (verifyGit && !inspectRepo(ctx.io.cwd)) {
-      throw new UsageError('--verify-git requires running inside a git repository.');
-    }
     const report = await auditLocalStore(ctx.app, {
       keys: keys.length > 0 ? keys : undefined,
       cwd: ctx.io.cwd,
@@ -550,11 +547,8 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     const runAudit = has(ctx.args, 'audit');
     const verifyGit = has(ctx.args, 'verify-git');
     const trustedKeys = loadExternalTrustedKeys(ctx);
-    if (trustedKeys && keys.length === 0) {
-      throw new UsageError('No tasks selected for signature verification. Name the task keys to check.');
-    }
-    if (verifyGit && !inspectRepo(ctx.io.cwd)) {
-      throw new UsageError('--verify-git requires running inside a git repository.');
+    if ((runAudit || verifyGit || trustedKeys) && keys.length === 0) {
+      throw new UsageError('No tasks selected for verification. Name the task keys to check.');
     }
     const results = [];
     for (const key of keys) {

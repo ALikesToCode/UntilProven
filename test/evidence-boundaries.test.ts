@@ -8,6 +8,7 @@ import { isStale } from '../src/core/proof';
 import { openLocal } from '../src/local/app';
 import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { State } from '../src/local/file-store';
+import { diffFromBase, inspectRepo } from '../src/local/git';
 import { handleMessage } from '../src/local/mcp-server';
 import { sanitizedChildEnv } from '../src/local/verify';
 import { AgentService } from '../src/services/agent';
@@ -335,6 +336,35 @@ describe('local verification privacy, authority separation, git checks, and sign
     const cleanCi = await cli(['verify', 'POD-1', criterionId, '--kind', 'test_run', '--key', pipelineKey, '--', process.execPath, passScript]);
     expect(cleanCi.code).toBe(EXIT.ok);
     expect((await cli(['gate', 'POD-1', '--verify-git'])).code).toBe(EXIT.ok);
+  });
+
+  it('counts a test moved into the store as a code change and preserves unusual file names', async () => {
+    const { head } = await setupTask();
+    git(workDir, 'mv', 'tests/app.test.js', '.untilproven/moved.js');
+    const name = 'tests/first -> second\nline.test.js';
+    writeFileSync(join(workDir, name), '// new test');
+    const repo = inspectRepo(workDir)!;
+    expect(repo.dirty).toBe(true);
+    expect(repo.testFilesChanged.sort()).toEqual(['tests/app.test.js', name]);
+    expect(diffFromBase(workDir, head)?.testFiles).toEqual(['tests/app.test.js', name]);
+  });
+
+  it('refuses to call a repository clean when Git cannot read the index or resolve HEAD', async () => {
+    const { criterionId } = await setupTask();
+    const pipeline = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const store = join(workDir, '.untilproven');
+    const options = { cwd: externalDir, env: { UNTILPROVEN_DIR: store, UNTILPROVEN_PIPELINE_KEY: pipeline } };
+    const verify = ['verify', 'POD-1', criterionId, '--', process.execPath, '-e', "console.log('# pass 4\\n# fail 0')"];
+    expect((await cli(verify, options)).code).toBe(EXIT.error);
+    expect((await cli(['review', 'POD-1', '--base', 'HEAD'], options)).code).toBe(EXIT.error);
+    expect((await cli(['audit', 'POD-1', '--base', 'HEAD'], options)).code).toBe(EXIT.notProven);
+    expect((await cli(['gate', '--closed', '--verify-git'], options)).code).toBe(EXIT.error);
+    git(externalDir, 'init');
+    expect((await cli(verify, options)).code).toBe(EXIT.error);
+    expect((await cli(['gate', 'POD-1', '--verify-git'], options)).code).toBe(EXIT.error);
+    writeFileSync(join(externalDir, '.git', 'index'), 'incomplete', { flag: 'wx' });
+    expect(() => inspectRepo(externalDir)).toThrow(/git status/i);
+    expect(openLocal(store).store.read().evidence).toHaveLength(0);
   });
 
   it('catches fabricated commits, post-proof edits, and shows changed test files during review', async () => {

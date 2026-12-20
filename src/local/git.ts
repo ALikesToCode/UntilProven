@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { COMMIT_ID } from '../core/checks';
+import { PodError } from '../core/errors';
 import { Evidence } from '../core/types';
 
 /**
@@ -61,17 +62,11 @@ function runGit(cwd: string, args: string[]): string | null {
   }
 }
 
-function parsePorcelainPaths(output: string): string[] {
-  const files: string[] = [];
-  for (const rawLine of output.split('\n')) {
-    if (rawLine.length < 4) continue;
-    let entry = rawLine.slice(3).trim();
-    const renamed = entry.indexOf(' -> ');
-    if (renamed !== -1) entry = entry.slice(renamed + 4).trim();
-    if (entry.startsWith('"') && entry.endsWith('"')) entry = entry.slice(1, -1);
-    if (entry && !files.includes(entry)) files.push(entry);
-  }
-  return files;
+function statusEntries(root: string): string[] {
+  // Count a rename as a deletion and an addition, even when one end is in the store.
+  const output = runGit(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']);
+  if (output === null) throw new PodError('invalid', 'Could not read git status. Check the index before retrying.');
+  return output.split('\0').filter(Boolean);
 }
 
 /** Inspects the git repository containing `cwd`, or returns null when not in a git worktree. */
@@ -85,8 +80,7 @@ export function inspectRepo(cwd: string): GitRepoState | null {
   const head = rawHead ? rawHead.trim().toLowerCase() : null;
   const rawBranch = runGit(root, ['symbolic-ref', '--short', 'HEAD']);
   const branch = rawBranch ? rawBranch.trim() : null;
-  const statusOut = runGit(root, ['status', '--porcelain', '--untracked-files=all']) ?? '';
-  const allChanged = parsePorcelainPaths(statusOut);
+  const allChanged = statusEntries(root).map((entry) => entry.slice(3));
   const changedStoreFiles = allChanged.filter(isStoreFilePath);
   const changedCodeFiles = allChanged.filter((file) => !isStoreFilePath(file));
   const testFilesChanged = changedCodeFiles.filter(isTestFilePath);
@@ -104,23 +98,15 @@ export function inspectRepo(cwd: string): GitRepoState | null {
 
 /**
  * SHA-256 digest of current HEAD + code status + tracked code diff (excluding `.untilproven/`
- * and `.proof-of-done/`). Comparing before and after a verification command detects any
- * file edits or commit switches that happened while the command ran.
+ * and `.proof-of-done/`). Snapshots detect changes that persist until the command exits.
  */
 export function workingTreeDigest(repoRoot: string): string | null {
   const head = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'])?.trim() ?? '';
-  const status = runGit(repoRoot, ['status', '--porcelain', '--untracked-files=all']);
-  if (status === null) return null;
-  const codeStatus = status
-    .split('\n')
-    .filter((line) => {
-      if (line.length < 4) return false;
-      const entry = line.slice(3).trim();
-      return !isStoreFilePath(entry);
-    })
-    .join('\n');
-  const diff = runGit(repoRoot, ['diff', '--', '.', ':!.untilproven', ':!.proof-of-done']) ?? '';
-  const staged = runGit(repoRoot, ['diff', '--cached', '--', '.', ':!.untilproven', ':!.proof-of-done']) ?? '';
+  const codeStatus = statusEntries(repoRoot).filter((entry) => !isStoreFilePath(entry.slice(3))).join('\0');
+  const paths = ['--no-ext-diff', '--no-textconv', '--', '.', ':!.untilproven', ':!.proof-of-done'];
+  const diff = runGit(repoRoot, ['diff', ...paths]);
+  const staged = runGit(repoRoot, ['diff', '--cached', ...paths]);
+  if (diff === null || staged === null) return null;
   return createHash('sha256')
     .update(`head:${head}\nstatus:${codeStatus}\ndiff:${diff}\nstaged:${staged}`, 'utf8')
     .digest('hex');
@@ -153,13 +139,10 @@ export function diffFromBase(repoRoot: string, baseRef: string): BaseDiffSummary
   const baseCommit = baseOut?.trim().toLowerCase() ?? '';
   if (!COMMIT_ID.test(baseCommit)) return null;
 
-  const trackedOut = runGit(repoRoot, ['diff', '--name-only', baseCommit, '--']) ?? '';
-  const untrackedOut = runGit(repoRoot, ['ls-files', '--others', '--exclude-standard']) ?? '';
-  const files = new Set<string>();
-  for (const line of [...trackedOut.split('\n'), ...untrackedOut.split('\n')]) {
-    const trimmed = line.trim();
-    if (trimmed) files.add(trimmed);
-  }
+  const trackedOut = runGit(repoRoot, ['diff', '--name-only', '-z', '--no-renames', baseCommit, '--']);
+  const untrackedOut = runGit(repoRoot, ['ls-files', '-z', '--others', '--exclude-standard']);
+  if (trackedOut === null || untrackedOut === null) throw new PodError('invalid', 'Could not list changes against the requested Git base.');
+  const files = new Set([...trackedOut.split('\0'), ...untrackedOut.split('\0')].filter(Boolean));
   const all = [...files].sort();
   const storeFiles = all.filter(isStoreFilePath);
   const codeFiles = all.filter((file) => !isStoreFilePath(file));
