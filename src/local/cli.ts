@@ -678,7 +678,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (unsupported || args.positional.length !== 1 || (args.flags.get('commit')?.length ?? 0) > 1) {
         throw new UsageError('Use isolate --allow PATH [--allow PATH] [--commit SHA] -- COMMAND [ARGS].');
       }
-      const result = isolate(io.cwd, args.flags.get('allow') ?? [], args.rest, flag(args, 'commit'));
+      const result = await isolate(io.cwd, args.flags.get('allow') ?? [], args.rest, flag(args, 'commit'));
       io.out(JSON.stringify(result));
       return result.exitCode === 0 ? EXIT.ok : EXIT.notProven;
     }

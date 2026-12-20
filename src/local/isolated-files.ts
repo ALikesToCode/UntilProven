@@ -1,6 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { PodError } from '../core/errors';
 
 const MAX_FILES = 4096;
@@ -13,6 +11,12 @@ interface FileEntry {
   oid: string;
   size: number;
   mode: number;
+}
+
+export interface SelectedFile {
+  path: string;
+  mode: number;
+  bytes: Buffer;
 }
 
 /** Read committed objects without Git filters, replacement refs, network fetches or caller-supplied Git settings. */
@@ -68,8 +72,8 @@ function selectedFiles(cwd: string, commit: string, paths: string[]): FileEntry[
   return entries;
 }
 
-/** Copy plain blobs to a new private directory. Never walk or mount the working tree. */
-export function exportSelection(cwd: string, destination: string, paths: string[], pin?: string): string {
+/** Keep plain blobs in memory so no writable source copy sits between Git and the sandbox. */
+export function readSelection(cwd: string, paths: string[], pin?: string): { commit: string; files: SelectedFile[] } {
   if (!paths.length) throw new PodError('invalid', 'Use isolate --allow PATH to choose files for the command.');
   const commit = git(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || (pin !== undefined && commit !== pin.toLowerCase())) {
@@ -77,6 +81,7 @@ export function exportSelection(cwd: string, destination: string, paths: string[
   }
   const entries = selectedFiles(cwd, commit, paths);
   const batch = git(cwd, ['cat-file', '--batch'], entries.map(entry => entry.oid + '\n').join(''));
+  const files: SelectedFile[] = [];
   let offset = 0;
   for (const entry of entries) {
     const header = Buffer.from(`${entry.oid} blob ${entry.size}\n`);
@@ -85,10 +90,8 @@ export function exportSelection(cwd: string, destination: string, paths: string[
     if (!batch.subarray(offset, start).equals(header) || batch[end] !== 10) {
       throw new PodError('invalid', 'Git returned incomplete or mismatched files. The command did not run.');
     }
-    const output = join(destination, entry.path);
-    mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
-    writeFileSync(output, batch.subarray(start, end), { flag: 'wx', mode: entry.mode });
+    files.push({ path: entry.path, mode: entry.mode, bytes: batch.subarray(start, end) });
     offset = end + 1;
   }
-  return commit;
+  return { commit, files };
 }

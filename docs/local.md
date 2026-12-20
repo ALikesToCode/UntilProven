@@ -138,7 +138,7 @@ Give the agent the requirements and useful feedback. Keep hidden tests, expected
 
 ## Keep private assertions outside the program
 
-Use a separate reviewer account or CI runner with a trusted copy of UntilProven. On Linux, `isolate` needs Git and Bubblewrap at `/usr/bin/git` and `/usr/bin/bwrap`, with user namespaces enabled. It stops if isolation fails. You can try it without a task or store.
+Use a separate reviewer account or CI runner with a trusted copy of UntilProven. On Linux, `isolate` needs Git and Bubblewrap at `/usr/bin/git` and `/usr/bin/bwrap`, with user namespaces enabled. Bubblewrap must support `--ro-bind-data`, `--json-status-fd` and `--disable-userns`. It stops if isolation fails. You can try it without a task or store.
 
 ```sh
 untilproven isolate --allow README.md -- wc -l README.md
@@ -146,7 +146,7 @@ untilproven isolate --allow README.md -- wc -l README.md
 
 Each `--allow` names a file or directory relative to the repository root. The command reads regular files from Git HEAD under `/work`. Local edits and untracked files stay out. The selection rejects hidden entries, links, submodules and common key filenames. Check the contents yourself before sharing a directory. Set `--commit` to the full revision you reviewed to refuse a different HEAD.
 
-The child has read-only source and system tools, a fresh environment, a private temporary directory and no external network. It receives the arguments you pass. Keep expected answers, keys and private tests outside the selection and arguments. Other processes running under your account retain their usual permissions. Use a dedicated runner for untrusted work that needs stronger resource limits or a separate kernel.
+UntilProven pipes each selected file directly from the Git snapshot to Bubblewrap. The child sees read-only source, system tools in `/usr/bin`, system libraries and `/usr/share/nodejs` when present. It gets a fresh environment, a private temporary directory and no external network. It receives the arguments you pass. Keep expected answers, keys and private tests outside the selection and arguments. Other processes running under your account retain their usual permissions. Use a dedicated runner for untrusted work that needs stronger resource limits or a separate kernel.
 
 For example, suppose `app.cjs` adds two numbers. Save this test on the reviewer machine outside the proposed checkout. Only the two inputs reach the program. The reviewer compares the answer, so a program that prints a passing test count fails this check.
 
@@ -175,7 +175,7 @@ Set `REVIEW_CLI` to the trusted executable's absolute path and `REVIEW_COMMIT` t
 untilproven verify POD-1 CRITERION_ID --kind test_run -- node --test --test-reporter=tap /checks/add.test.mjs
 ```
 
-`isolate` prints one JSON object containing `commit`, `exitCode`, `stdout` and `stderr`. Treat these streams as untrusted data. The command exits 0 on success, 1 for a failed program and 2 for a setup or execution error. The limits are 4096 files, 32 MiB of source, 64 MiB of temporary space, 60 seconds and 1 MiB of captured output. A successful exit records no approval.
+`isolate` prints one JSON object containing `commit`, `exitCode`, `stdout` and `stderr`. Treat these streams as untrusted data. The command exits 0 on success, 1 for a failed program and 2 for a setup or execution error. The limits are 4096 files, 32 MiB of source, 64 MiB of temporary space, 60 seconds and 1 MiB across both output streams. Select fewer files if the runner reaches its open file limit. A successful exit records no approval.
 
 ## Run an independent check
 

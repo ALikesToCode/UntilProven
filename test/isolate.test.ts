@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -73,10 +74,53 @@ describe('offline checks of selected committed files', () => {
     }
   });
 
-  it('executes only a read-only Git snapshot, or refuses to run when namespaces are unavailable', async () => {
-    const supported = process.platform === 'linux' && existsSync('/usr/bin/bwrap') &&
+  function supported() {
+    return process.platform === 'linux' && existsSync('/usr/bin/bwrap') &&
       spawnSync('/usr/bin/bwrap', ['--unshare-all', '--unshare-user', '--disable-userns', '--new-session',
         '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64', '--', '/usr/bin/true']).status === 0;
+  }
+
+  it.runIf(process.platform === 'linux')('reports an exhausted descriptor limit without running the command or printing its arguments', () => {
+    for (let i = 0; i < 80; i++) writeFileSync(join(cwd, 'src', String(i)), 'abc');
+    git(cwd, 'add', 'src');
+    git(cwd, 'commit', '--quiet', '-m', 'Select more files than a small descriptor limit permits');
+    const loader = createRequire(import.meta.url).resolve('tsx');
+    const result = spawnSync('/bin/sh', [
+      '-c', 'ulimit -n 64 && exec "$@"', 'check', process.execPath, '--import', loader,
+      join(process.cwd(), 'src/local/cli.ts'), 'isolate', '--allow', 'src', '--', 'echo', 'synthetic-argument',
+    ], { cwd, encoding: 'utf8', timeout: 10_000 });
+    expect(result.status, result.stderr).toBe(EXIT.error);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Cannot start Bubblewrap');
+    expect(result.stderr).not.toMatch(/synthetic-argument|Unhandled|TypeError/);
+  });
+
+  it('passes committed bytes into the sandbox without binding a host source directory', async () => {
+    mkdirSync(join(cwd, 'bundle'));
+    writeFileSync(join(cwd, 'bundle', 'bytes'), Buffer.alloc(512 * 1024, 0xff));
+    writeFileSync(join(cwd, 'bundle', 'empty'), '');
+    writeFileSync(join(cwd, 'bundle', 'check'), `#!/bin/sh
+set -eu
+test "$(wc -c < bundle/bytes)" -eq 524288
+test ! -s bundle/empty
+if grep -q ' /work ' /proc/self/mountinfo; then exit 3; fi
+if (echo changed > bundle/new) 2>/dev/null; then exit 4; fi
+if (echo changed > bundle/bytes) 2>/dev/null; then exit 5; fi
+od -An -t u1 -N 2 bundle/bytes
+`, { mode: 0o755 });
+    git(cwd, 'add', 'bundle');
+    git(cwd, 'commit', '--quiet', '-m', 'Include an executable and binary input');
+    const result = await cli(['isolate', '--allow', 'bundle', '--', './bundle/check']);
+    if (!supported()) {
+      expect(result.code).toBe(EXIT.error);
+      expect(result.out).toBe('');
+      return;
+    }
+    expect(result.code, result.err || result.out).toBe(EXIT.ok);
+    expect(JSON.parse(result.out).stdout.trim().split(/\s+/)).toEqual(['255', '255']);
+  });
+
+  it('executes only a read-only Git snapshot, or refuses to run when namespaces are unavailable', async () => {
     const script = `
       set -eu
       test "$PWD" = /work
@@ -100,7 +144,7 @@ describe('offline checks of selected committed files', () => {
     `;
     const flags = ['isolate', '--allow', 'src', '--commit', head, '--'];
     const result = await cli([...flags, 'sh', '-c', script, 'check', join(cwd, 'src-other.txt')], join(cwd, 'src'));
-    if (!supported) {
+    if (!supported()) {
       expect(result.code).toBe(EXIT.error);
       expect(result.err).toMatch(/Linux|Bubblewrap|namespace/i);
       expect(result.out).toBe('');
@@ -130,5 +174,9 @@ describe('offline checks of selected committed files', () => {
     expect(excessive.code).toBe(EXIT.error);
     expect(excessive.err).toContain('1 MiB');
     expect(excessive.out).toBe('');
+    const mixed = await cli([...flags, 'sh', '-c', 'head -c 600000 /dev/zero; head -c 600000 /dev/zero >&2']);
+    expect(mixed.code).toBe(EXIT.error);
+    expect(mixed.err).toContain('1 MiB');
+    expect(mixed.out).toBe('');
   });
 });
