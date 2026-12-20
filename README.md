@@ -4,11 +4,18 @@ Coding agents said they were done in 149 of 150 runs I measured. In 11 of them t
 
 It runs beside any coding agent as a command line, a tool server and a Claude Code Stop hook. It also runs as a [Jira app](#in-jira).
 
-```
-npx untilproven demo
+## Try the demo
+
+An agent says "done" five times. On the third try all the tests pass. What is still missing? [Read the five answers](#what-the-demo-prints) or run the example with Git and Node.js 22 or newer.
+
+```sh
+git clone https://github.com/ALikesToCode/UntilProven.git
+cd UntilProven
+npm ci --ignore-scripts
+npm run example
 ```
 
-You need Node.js 22 or newer and nothing else: no folder, no account. The demo shows an agent saying "done" five times and the gate's answer each time. [What it prints](#what-the-demo-prints).
+The demo runs in memory without a Jira account or a model key. If `npx untilproven demo` gave you an npm 404, the commands above run the code from this checkout.
 
 ## What the measurements found
 
@@ -21,8 +28,17 @@ These measurements are small: one machine, small Python tasks, and about 14 inde
 
 ## Use it beside a coding agent
 
+From the checkout above, build the command and link it to your npm bin directory. [Set up without a global link](docs/local.md#set-up) if you prefer.
+
+```sh
+npm run build
+npm link
+untilproven demo
 ```
-npm install -g untilproven
+
+Then switch to the repository where the agent will work.
+
+```sh
 cd /path/to/your/repository
 untilproven init
 untilproven new "Export the audit log as CSV" -c "All unit tests pass" -c "Release notes are updated"
@@ -168,7 +184,7 @@ Evidence that an agent or a person submits is their own word. A test run they re
 
 What follows from it:
 
-- **A passing result proves its criterion without a person — unless the test count dropped.** A failing run is stored and proves nothing. If a passing test run passes fewer tests than an earlier passing run on the same criterion, the app warns that tests may have been dropped or weakened and holds the result for a person to review instead of auto-proving it. A project can also ask for a person's review on every pipeline run.
+- **A passing result proves its criterion without a person unless the test count dropped.** A failing run is stored and proves nothing. If a passing test run passes fewer tests than an earlier passing run on the same criterion, the app warns that tests may have been dropped or weakened and holds the result for a person to review instead of auto-proving it. A project can also ask for a person's review on every pipeline run.
 - **Proof is bound to a commit.** When the pipeline reports a newer commit, evidence about an earlier commit shows as "Earlier commit" and stops counting. Its criterion is open again, and the done gate says so. This also covers what an agent submitted with a commit.
 - **The pipeline's word beats a claim about the same commit.** When the pipeline reports a commit as failing, the app turns away a test run or a build that an agent or a person reported as passing for that commit, and gives the pipeline's result as the reason.
 - **A project can take test runs and builds only from the pipeline.** With that rule on, the app turns away a test run that an agent or a person reports, and says why.
@@ -217,7 +233,7 @@ The app's MCP server has five tools: `get-context-pack`, `get-done-contract`, `s
 
 ## What the demo prints
 
-`npx untilproven demo` holds a contract with two criteria in memory. An agent reports done five times, and the gate answers each time. It passes only after a reviewer has accepted the evidence:
+`npm run example` uses a contract with two criteria. The gate passes only after an independent reviewer accepts the evidence for both.
 
 ```
 Done contract for DEMO-1
@@ -246,7 +262,7 @@ Done contract for DEMO-1
    agent: "done".  gate: PASS. All 2 criteria are proven.
 ```
 
-The code is [src/local/demo.ts](src/local/demo.ts). It calls the same functions the Jira app calls. From a clone, `npm ci && npm run example` prints the same.
+The [demo](src/local/demo.ts) calls the same functions as the Jira app. The built command, `untilproven demo`, prints the same answers.
 
 ## The parts
 

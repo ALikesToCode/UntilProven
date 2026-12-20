@@ -10,25 +10,24 @@ It has three users.
 
 ## Set up
 
-You need Node.js 22 or newer.
+Use Git and Node.js 22 or newer. If `npx untilproven demo` returned an npm 404, build from source. If you already [ran the example](../README.md#try-the-demo), start at `npm run build` in the same checkout.
 
-```
-npm install -g untilproven
-```
-
-That puts the `untilproven` command on your path. The package has no dependencies. To try it without installing, put `npx untilproven` in place of `untilproven`, for example `npx untilproven demo`.
-
-To build it from a clone instead:
-
-```
+```sh
 git clone https://github.com/ALikesToCode/UntilProven.git
 cd UntilProven
-npm ci
+npm ci --ignore-scripts
 npm run build
-npm link
+node dist/local/cli.js demo
 ```
 
-Without `npm link`, run `node /path/to/UntilProven/dist/local/cli.js` in its place.
+The fifth attempt should end with `gate: PASS. All 2 criteria are proven.` You can use `node /absolute/path/to/UntilProven/dist/local/cli.js` in place of `untilproven` in the commands below.
+
+To make `untilproven` available in other repositories, run these commands in the checkout. Keep the checkout in place while the link is in use.
+
+```sh
+npm link
+untilproven demo
+```
 
 In the repository your agents work in:
 
