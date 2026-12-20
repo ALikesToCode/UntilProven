@@ -206,13 +206,12 @@ describe('local verification privacy, authority separation, git checks, and sign
     const pubRing = join(externalDir, 'verify-trusted.json');
     expect((await cli(['keygen', '--out', privKey, '--pub', pubRing, '--name', 'ci'])).code).toBe(EXIT.ok);
 
-    // External synthetic verifier script that prints private details and checks its own env
-    const envDumpFile = join(externalDir, 'child-env.json');
+    // Check names inside the child. Its environment can hold unrelated machine credentials.
     const runnerScript = join(externalDir, 'private-suite.mjs');
     writeFileSync(
       runnerScript,
-      `import { writeFileSync } from 'node:fs';
-       writeFileSync(${JSON.stringify(envDumpFile)}, JSON.stringify(process.env));
+      `import { strict as assert } from 'node:assert';
+       assert.deepEqual(Object.keys(process.env).filter(name => /^(UNTILPROVEN|POD)_/i.test(name)), []);
        console.log('Running PRIVATE_FIXTURE_CASE_SYNTHETIC_99 with secret arg ' + process.argv.slice(2).join(' '));
        console.log('# pass 5');
        console.log('# fail 0');
@@ -245,15 +244,9 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect(verified.code).toBe(EXIT.ok);
     expect((await cli(['gate', 'POD-1', '--audit', '--verify-git', '--trusted-keys', pubRing])).code).toBe(EXIT.ok);
 
-    // 1. Subprocess must NOT inherit UntilProven/POD secrets or control variables
-    const childEnv = JSON.parse(readFileSync(envDumpFile, 'utf8')) as Record<string, string>;
-    expect(childEnv['UNTILPROVEN_PIPELINE_KEY']).toBeUndefined();
-    expect(childEnv['UNTILPROVEN_SIGNING_KEY']).toBeUndefined();
-    expect(childEnv['UNTILPROVEN_ALLOW_NONINTERACTIVE']).toBeUndefined();
-    expect(childEnv['POD_ALLOW_NONINTERACTIVE']).toBeUndefined();
     expect(sanitizedChildEnv({ PATH: '/usr/bin', UNTILPROVEN_SIGNING_KEY: 'x', POD_USER: 'y' })).toEqual({ PATH: '/usr/bin' });
 
-    // 2. Shared store and MCP responses must NOT leak raw output, private test names, script paths, or args
+    // The store and the two agent views should contain only the result.
     const rawState = readFileSync(join(workDir, '.untilproven', 'state.json'), 'utf8');
     const mcpContract = JSON.stringify((await mcpCall('get-done-contract', { issueKey: 'POD-1' })).body);
     const mcpContext = JSON.stringify((await mcpCall('get-context-pack', { issueKey: 'POD-1' })).body);
