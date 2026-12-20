@@ -243,6 +243,7 @@ export class ContractService {
     const channel = caller.via;
     const otherUrls = bundle.evidence.flatMap((e) => (e.criterionId !== criterion.id && e.url ? [e.url] : []));
     // The pipeline's word on a commit stands against anyone else's word on the same commit.
+    const currentCommit = pipelineCommit(bundle.evidence);
     const reported = kind === 'test_run' || kind === 'build' ? pipelineResultFor(bundle.evidence, criterion.id, kind, details.commit) : null;
     const previousPassed = kind === 'test_run' ? highestPassed(bundle.evidence, criterion.id) : null;
     const checks = runChecks({
@@ -256,6 +257,7 @@ export class ContractService {
       pipelineOnly: session.settings.pipelineOnly,
       pipelineSays: reported && !reported.checksPassed ? failedNote(reported) : null,
       previousPassed,
+      pipelineCommit: currentCommit,
     });
     const now = this.now();
     const evidence: Evidence = {

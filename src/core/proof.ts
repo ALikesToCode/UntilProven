@@ -123,11 +123,39 @@ export function highestPassed(
   return highest;
 }
 
-/** Evidence about a commit the pipeline has since moved past. Evidence that names no commit never goes stale. */
-export function isStale(evidence: Pick<Evidence, 'details'>, current: string | null): boolean {
+/**
+ * Evidence about a commit the pipeline has since moved past.
+ * Non-code evidence (such as a document or attestation) that names no commit never goes stale.
+ * Once a pipeline tracks commits on a work item, a commit-less test run or build can no longer
+ * prove the current commit.
+ */
+export function isStale(evidence: Pick<Evidence, 'details'> & Partial<Pick<Evidence, 'kind'>>, current: string | null): boolean {
+  if (!current) return false;
   const commit = evidence.details.commit;
-  if (!commit || !current) return false;
+  if (!commit) return evidence.kind === 'test_run' || evidence.kind === 'build';
   return !sameCommit(commit, current);
+}
+
+/**
+ * What the project's pipeline says about a self-reported test run or build.
+ * Shared across the UI, Proof Verifier review queue, and local CLI so every reviewer
+ * sees the same provenance comparison.
+ */
+export function pipelineComparisonNote(
+  criterionEvidence: Array<Pick<Evidence, 'id' | 'kind' | 'channel' | 'details' | 'createdAt' | 'checksPassed'>>,
+  evidence: Pick<Evidence, 'id' | 'kind' | 'channel' | 'details'>,
+): string | null {
+  if (evidence.channel === 'ci' || (evidence.kind !== 'test_run' && evidence.kind !== 'build')) return null;
+  const commit = evidence.details.commit;
+  const short = (c: string) => (/^[0-9a-f]{12,}$/i.test(c) ? c.slice(0, 7) : c);
+  if (!commit) return 'This names no commit, so no pipeline result can be set against it. It is the word of whoever sent it.';
+  const reported = criterionEvidence
+    .filter((other) => other.channel === 'ci' && other.kind === evidence.kind && other.details.commit && sameCommit(other.details.commit, commit))
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (!reported) return `The project's pipeline has not reported on commit ${short(commit)}. This is the word of whoever sent it.`;
+  return !reported.checksPassed
+    ? `The project's pipeline reported on commit ${short(commit)} too, and its result does not pass.`
+    : `The project's pipeline reported on commit ${short(commit)} too, and its result passes.`;
 }
 
 /** `current` is what `pipelineCommit` gave for the work item. Leave it out where no pipeline reports. */

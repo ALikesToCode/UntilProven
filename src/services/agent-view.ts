@@ -158,6 +158,8 @@ export interface UnprovenWork {
   next: string;
 }
 
+export type ReviewSource = 'pipeline' | 'agent_claim' | 'person_entry' | 'graph' | 'sample';
+
 export interface ReviewItem {
   evidenceId: string;
   criterionId: string;
@@ -167,10 +169,14 @@ export interface ReviewItem {
   summary: string;
   url?: string;
   details?: EvidenceDetails;
+  /** Whether this came from an independent pipeline or is a self-reported claim by an agent or person. */
+  source: ReviewSource;
   submittedBy: string;
   submittedAt: string;
   /** What the automatic checks noted. They all passed, or the evidence would not be here. */
   checks: string[];
+  /** What the project's pipeline reported for the same commit, when this is a self-reported test run or build. */
+  pipeline?: string;
   /** What Jira's Teamwork Graph holds about the pull request or build behind this evidence. A second source next to what the evidence says. */
   graph?: string;
 }
