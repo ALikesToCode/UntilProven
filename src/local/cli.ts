@@ -1,16 +1,23 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PodError, errorLine } from '../core/errors';
+import { latestVerdict } from '../core/proof';
 import { REQUIRED_KINDS } from '../core/types';
 import { Caller } from '../services/contracts';
-import { ContractView, CriterionView, EvidenceView } from '../services/view';
+import { ContractView, CriterionView } from '../services/view';
 import { HOME, LEGACY_HOME, LocalApp, inspectWorkspaceDir, locateRoot, openLocal } from './app';
-import { StoreError } from './file-store';
+import { AuditFinding, auditLocalStore } from './audit';
 import { runDemo } from './demo';
+import { StoreError } from './file-store';
+import { contractLines, evidenceLines, formatAuditLines, usageText } from './format';
+import { diffFromBase, inspectEvidenceGit, inspectRepo } from './git';
 import { serve } from './mcp-server';
-import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, unsafeDirMessage } from './path-guard';
+import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, isInsideOrEqual, unsafeDirMessage } from './path-guard';
+import { generateSigningKeyPair, loadTrustedKeys, signVerdict, writeKeyFiles } from './signing';
 import { STATUSES, STATUS_NAME, TASK_KEY, TaskStatus } from './tasks';
+import { runLocalVerification } from './verify';
 import { localText } from './wording';
 
 /**
@@ -34,66 +41,52 @@ export interface Io {
   now?: () => number;
 }
 
-const USAGE = `UntilProven ${VERSION}: a guard for work handed to AI agents.
-
-Usage: untilproven <command> [options]
-
-See it first
-  demo                              An agent says "done" five times and the gate answers.
-                                    Needs no folder and no account
-
-Set up and write work
-  init                              Create the .untilproven folder here
-  new "<summary>" [-c "<criterion>"]...  [--project KEY] [--assignee NAME]
-                                    Create a task file with its acceptance criteria
-  list                              Every task and where its proof stands
-  show KEY                          The contract of a task, with evidence and ids
-
-Hold the contract (a person)
-  start KEY                         Create the contract from the task's criteria
-  criterion KEY "<text>" [--needs KIND]   Add a criterion
-  attest KEY CRITERION_ID "<statement>"   Give your word for a criterion
-  settings PROJECT [--gate off|warn|bounce] [--independent on|off] [--require-contract on|off]
-
-Review evidence (a person)
-  review [KEY]                      Evidence that waits for a verdict
-  accept EVIDENCE_ID [--reason "<why>"]
-  reject EVIDENCE_ID --reason "<why>"
-
-Hold the gate
-  move KEY todo|in-progress|done    Change the status. Done is refused without proof
-  gate KEY... | --all | --closed | --in-progress
-                                    Exit 0 when proven, 1 when not, 2 on an error
-  gate ... --hook                   For a harness hook that runs when the agent wants to
-                                    stop: exit 2 with the open criteria on stderr while
-                                    the agent can still add evidence, else exit 0
-  meter PROJECT [--days 7|14|30]    Is the project climbing, busy or stalled
-
-For the agent
-  mcp                               Serve the agent's five tools over stdio
-
-Options for every command
-  --dir PATH    The .untilproven folder. Default: the nearest one at or above here
-  --as NAME     Who you are. Default: $UNTILPROVEN_USER (or $POD_USER), then your login name
-  --json        Print JSON where the command has a JSON form
-`;
-
 class UsageError extends Error {}
 
 interface Args {
   positional: string[];
   flags: Map<string, string[]>;
+  rest: string[];
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'all', 'closed', 'in-progress', 'hook', 'help', 'version']);
-const VALUE_FLAGS = new Set(['dir', 'as', 'project', 'assignee', 'criterion', 'needs', 'reason', 'gate', 'independent', 'require-contract', 'days']);
+const BOOLEAN_FLAGS = new Set(['json', 'all', 'closed', 'in-progress', 'hook', 'help', 'version', 'audit', 'verify-git']);
+const VALUE_FLAGS = new Set([
+  'dir',
+  'as',
+  'project',
+  'assignee',
+  'criterion',
+  'needs',
+  'reason',
+  'gate',
+  'independent',
+  'require-contract',
+  'pipeline-only',
+  'pipeline-proves',
+  'days',
+  'sign-key',
+  'trusted-keys',
+  'base',
+  'kind',
+  'url',
+  'out',
+  'pub',
+  'name',
+  'key',
+  'file',
+]);
 const SHORT: Record<string, string> = { c: 'criterion', h: 'help', v: 'version' };
 
 function parse(argv: string[]): Args {
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
+  const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    if (arg === '--') {
+      rest.push(...argv.slice(i + 1));
+      break;
+    }
     const long = /^--([a-z][a-z-]*)(?:=(.*))?$/.exec(arg);
     const short = /^-([a-z])$/.exec(arg);
     const name = long?.[1] ?? (short ? SHORT[short[1]!] : undefined);
@@ -110,7 +103,7 @@ function parse(argv: string[]): Args {
     }
     flags.set(name, [...(flags.get(name) ?? []), value ?? 'true']);
   }
-  return { positional, flags };
+  return { positional, flags, rest };
 }
 
 const flag = (args: Args, name: string): string | undefined => args.flags.get(name)?.at(-1);
@@ -127,56 +120,6 @@ function onOff(value: string | undefined, name: string): boolean | undefined {
   if (value === 'on') return true;
   if (value === 'off') return false;
   throw new UsageError(`--${name} takes on or off.`);
-}
-
-const STANDING: Record<EvidenceView['standing'], string> = {
-  failed_checks: 'failed its checks',
-  stale: 'about an earlier commit',
-  pending: 'waits for a review',
-  accepted: 'accepted',
-  self_accepted: 'accepted by its submitter',
-  rejected: 'rejected',
-};
-
-const STATE: Record<CriterionView['state'], string> = {
-  unproven: 'no evidence',
-  submitted: 'waits for a review',
-  proven: 'PROVEN',
-  rejected: 'evidence turned away',
-};
-
-function evidenceLines(evidence: EvidenceView): string[] {
-  const who = evidence.channel === 'agent' ? `agent ${evidence.agentName ?? 'unnamed'} for ${evidence.actorAccountId ?? 'nobody'}` : (evidence.actorAccountId ?? 'a person');
-  const details = evidence.details;
-  const lines = [`    ${evidence.id}  ${evidence.kind}, ${STANDING[evidence.standing]}, from ${who}`, `      ${evidence.summary}`];
-  if (details.passed !== undefined || details.failed !== undefined) lines.push(`      ${details.passed ?? '?'} passed, ${details.failed ?? '?'} failed`);
-  if (details.status) lines.push(`      status: ${details.status}`);
-  if (details.command) lines.push(`      command: ${details.command}`);
-  if (details.commit) lines.push(`      commit: ${details.commit}`);
-  if (evidence.url) lines.push(`      ${evidence.url}`);
-  if (details.text) lines.push(...details.text.split('\n').map((line) => `      | ${line}`));
-  for (const check of evidence.checks.filter((c) => !c.ok)) lines.push(`      check failed: ${check.note}`);
-  // The same warning the Jira panel shows: checks passed, but a person should look first.
-  for (const check of evidence.checks.filter((c) => c.ok && c.id === 'test_run.count_dropped')) lines.push(`      warning: ${check.note}`);
-  if (evidence.verdict) lines.push(`      ${evidence.verdict.decision} by ${evidence.verdict.actorAccountId ?? evidence.verdict.channel}: ${evidence.verdict.reason}`);
-  return lines;
-}
-
-function contractLines(view: ContractView): string[] {
-  const lines = [`${view.issue.key}  ${view.issue.summary}  [${view.issue.statusName}]`];
-  if (!view.exists) {
-    lines.push('  No done contract yet.');
-    for (const s of view.suggestions) lines.push(`  would add: ${s.text}`);
-    if (view.suggestions.length > 0) lines.push(`  Run: untilproven start ${view.issue.key}`);
-    return lines;
-  }
-  lines.push(`  ${view.summary.proven} of ${view.summary.total} criteria proven. Gate: ${view.gate.pass ? 'PASS' : 'NO'}. ${view.gate.reason}`);
-  for (const criterion of view.criteria) {
-    const needs = criterion.requiredKind === 'any' ? '' : `  (needs ${criterion.requiredKind})`;
-    lines.push(`  ${criterion.id}  ${STATE[criterion.state]}: ${criterion.text}${needs}`);
-    for (const evidence of criterion.evidence) lines.push(...evidenceLines(evidence));
-  }
-  return lines;
 }
 
 interface Context {
@@ -204,6 +147,51 @@ function legacyFolderNote(path: string): string {
 function print(ctx: Context, value: unknown, lines: string[]): void {
   if (ctx.json) ctx.io.out(JSON.stringify(value, null, 2));
   else for (const line of lines) ctx.io.out(line);
+}
+
+function signedEvidenceMap(app: LocalApp, issueId: string): Map<string, string> {
+  const state = app.store.read();
+  const out = new Map<string, string>();
+  if (!state.signatures) return out;
+  const verdicts = state.verdicts.filter((v) => v.issueId === issueId);
+  for (const ev of state.evidence) {
+    if (ev.issueId !== issueId) continue;
+    const standing = latestVerdict(ev.id, verdicts);
+    const sig = standing ? state.signatures[standing.id] : undefined;
+    if (sig) out.set(ev.id, sig.keyId);
+  }
+  return out;
+}
+
+function signingKeyOf(ctx: Context): string | null {
+  const raw = (flag(ctx.args, 'sign-key') ?? ctx.io.env['UNTILPROVEN_SIGNING_KEY'] ?? '').trim();
+  return raw || null;
+}
+
+function loadExternalTrustedKeys(ctx: Context) {
+  const raw = (flag(ctx.args, 'trusted-keys') ?? ctx.io.env['UNTILPROVEN_TRUSTED_KEYS'] ?? '').trim();
+  if (!raw) return null;
+  const resolved = resolve(ctx.io.cwd, raw);
+  if (isInsideOrEqual(resolve(ctx.app.root), resolved)) {
+    throw new UsageError('Refusing --trusted-keys inside the .untilproven store folder: keep trusted public keys outside the writable store.');
+  }
+  const repo = inspectRepo(ctx.io.cwd);
+  if (repo && isInsideOrEqual(resolve(repo.root), resolved)) {
+    ctx.io.err('Warning: trusted keys file is inside the git checkout. In CI, load trusted keys from outside the untrusted branch.');
+  }
+  return loadTrustedKeys(resolved);
+}
+
+function signLatestVerdict(ctx: Context, issueId: string, evidenceId: string, keySpec: string): string | null {
+  const state = ctx.app.store.read();
+  const evidence = state.evidence.find((e) => e.id === evidenceId && e.issueId === issueId);
+  if (!evidence) return null;
+  const criterion = state.criteria.find((c) => c.id === evidence.criterionId);
+  const standing = latestVerdict(evidence.id, state.verdicts);
+  if (!criterion || !standing) return null;
+  const sig = signVerdict(criterion, evidence, standing, keySpec, (ctx.io.now ?? Date.now)());
+  ctx.app.store.saveSignature(standing.id, sig);
+  return sig.keyId;
 }
 
 async function findEvidence(ctx: Context, evidenceId: string): Promise<string> {
@@ -257,7 +245,8 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
 
   async show(ctx) {
     const view = await ctx.app.contracts.view(need(ctx.args, 1, 'the key of the task'), ctx.person);
-    print(ctx, view, contractLines(view));
+    const repo = inspectRepo(ctx.io.cwd);
+    print(ctx, view, contractLines(view, { repo, signedByEvidenceId: signedEvidenceMap(ctx.app, view.issue.id) }));
     return EXIT.ok;
   },
 
@@ -286,8 +275,16 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     const key = need(ctx.args, 1, 'the key of the task');
     const criterionId = need(ctx.args, 2, 'the id of the criterion');
     const statement = need(ctx.args, 3, 'your statement in quotes');
-    const view = await ctx.app.contracts.submitEvidence(key, ctx.person, { criterionId, kind: 'attestation', summary: statement, details: { text: statement } });
-    print(ctx, view, contractLines(view));
+    const added = await ctx.app.contracts.addEvidence(key, ctx.person, {
+      criterionId,
+      kind: 'attestation',
+      summary: statement,
+      details: { text: statement },
+    });
+    const signKey = signingKeyOf(ctx);
+    const signedKeyId = signKey ? signLatestVerdict(ctx, added.view.issue.id, added.evidenceId, signKey) : null;
+    const prefix = signedKeyId ? [`Attested and signed with key ${signedKeyId}.`] : [];
+    print(ctx, added.view, [...prefix, ...contractLines(added.view, { signedByEvidenceId: signedEvidenceMap(ctx.app, added.view.issue.id) })]);
     return EXIT.ok;
   },
 
@@ -300,14 +297,24 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     if (gateMode !== undefined && !['off', 'warn', 'bounce'].includes(gateMode)) throw new UsageError('--gate takes off, warn or bounce.');
     const requireIndependent = onOff(flag(ctx.args, 'independent'), 'independent');
     const enforceWithoutContract = onOff(flag(ctx.args, 'require-contract'), 'require-contract');
+    const pipelineOnly = onOff(flag(ctx.args, 'pipeline-only'), 'pipeline-only');
+    const pipelineProves = onOff(flag(ctx.args, 'pipeline-proves'), 'pipeline-proves');
     let settings = current;
-    if (gateMode !== undefined || requireIndependent !== undefined || enforceWithoutContract !== undefined) {
+    if (
+      gateMode !== undefined ||
+      requireIndependent !== undefined ||
+      enforceWithoutContract !== undefined ||
+      pipelineOnly !== undefined ||
+      pipelineProves !== undefined
+    ) {
       personOnly(ctx, 'change the settings');
       settings = await ctx.app.projects.saveSettings(project.id, ctx.person.accountId, {
         ...current,
         ...(gateMode !== undefined ? { gateMode } : {}),
         ...(requireIndependent !== undefined ? { requireIndependent } : {}),
         ...(enforceWithoutContract !== undefined ? { enforceWithoutContract } : {}),
+        ...(pipelineOnly !== undefined ? { pipelineOnly } : {}),
+        ...(pipelineProves !== undefined ? { pipelineProves } : {}),
       });
     }
     print(ctx, settings, [
@@ -315,27 +322,198 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
       `  gate: ${settings.gateMode}`,
       `  evidence needs someone other than its submitter: ${settings.requireIndependent ? 'on' : 'off'}`,
       `  a task with no contract fails the gate: ${settings.enforceWithoutContract ? 'on' : 'off'}`,
+      `  test runs and builds must come from an authenticated pipeline: ${settings.pipelineOnly ? 'on' : 'off'}`,
+      `  passing pipeline run proves its criterion automatically: ${settings.pipelineProves ? 'on' : 'off'}`,
     ]);
     return EXIT.ok;
   },
 
+  async 'pipeline-key'(ctx) {
+    const ref = need(ctx.args, 1, 'the project key');
+    const action = need(ctx.args, 2, 'create, status or revoke');
+    const project = await ctx.app.work.getProject(ref);
+    if (!project) throw new PodError('not_found', `No task belongs to a project ${ref}.`);
+    if (action === 'status') {
+      const status = await ctx.app.receipts.keyStatus(project.id);
+      print(ctx, status, [
+        status.exists
+          ? `Project ${project.key} has a pipeline key (created by ${status.createdBy ?? 'unknown'}).`
+          : `Project ${project.key} has no pipeline key.`,
+      ]);
+      return EXIT.ok;
+    }
+    if (action === 'create') {
+      personOnly(ctx, 'create a pipeline key');
+      const created = await ctx.app.receipts.createKey(project.id, ctx.person.accountId);
+      print(ctx, { project: project.key, key: created }, [
+        `Pipeline key for ${project.key} (shown once; store as a CI secret, never in the repository):`,
+        created,
+      ]);
+      return EXIT.ok;
+    }
+    if (action === 'revoke') {
+      personOnly(ctx, 'revoke a pipeline key');
+      await ctx.app.receipts.revokeKey(project.id, ctx.person.accountId);
+      print(ctx, { project: project.key, revoked: true }, [`Removed the pipeline key for ${project.key}.`]);
+      return EXIT.ok;
+    }
+    throw new UsageError('pipeline-key takes create, status or revoke.');
+  },
+
+  async receipt(ctx) {
+    const key = (flag(ctx.args, 'key') ?? ctx.io.env['UNTILPROVEN_PIPELINE_KEY'] ?? '').trim() || null;
+    const file = flag(ctx.args, 'file');
+    let body: string;
+    if (file) {
+      try {
+        body = readFileSync(resolve(ctx.io.cwd, file), 'utf8');
+      } catch (error) {
+        throw new UsageError(`Could not read receipt file ${file}: ${(error as Error).message}`);
+      }
+    } else if (ctx.args.positional[1]) {
+      body = ctx.args.positional[1];
+    } else {
+      throw new UsageError('Give a receipt JSON file with --file PATH or pass JSON as an argument.');
+    }
+    const beforeVerdicts = new Set(ctx.app.store.read().verdicts.map((v) => v.id));
+    const result = await ctx.app.receipts.accept(key, body);
+    const signKey = signingKeyOf(ctx);
+    const signed: string[] = [];
+    if (signKey && result.outcome === 'recorded') {
+      const after = ctx.app.store.read();
+      for (const v of after.verdicts) {
+        if (beforeVerdicts.has(v.id) || v.channel !== 'ci') continue;
+        const ev = after.evidence.find((e) => e.id === v.evidenceId);
+        const crit = after.criteria.find((c) => c.id === v.criterionId);
+        if (!ev || !crit) continue;
+        const sig = signVerdict(crit, ev, v, signKey, (ctx.io.now ?? Date.now)());
+        ctx.app.store.saveSignature(v.id, sig);
+        signed.push(v.id);
+      }
+    }
+    print(ctx, { ...result, ...(signed.length > 0 ? { signedVerdicts: signed } : {}) }, [
+      `Receipt ${result.outcome}: ${result.note}`,
+      ...(signed.length > 0 ? [`Signed ${signed.length} pipeline verdict(s).`] : []),
+    ]);
+    if (result.outcome === 'recorded' || result.outcome === 'duplicate') return EXIT.ok;
+    if (result.outcome === 'unauthorized' || result.outcome === 'invalid') return EXIT.error;
+    return EXIT.notProven;
+  },
+
+  async verify(ctx) {
+    personOnly(ctx, 'verify a criterion');
+    const key = need(ctx.args, 1, 'the key of the task');
+    const criterionId = need(ctx.args, 2, 'the id of the criterion');
+    const requestedKind = flag(ctx.args, 'kind');
+    if (requestedKind !== undefined && requestedKind !== 'test_run' && requestedKind !== 'build') {
+      throw new UsageError('--kind takes test_run or build.');
+    }
+    const command = ctx.args.rest.length > 0 ? ctx.args.rest : ctx.args.positional.slice(3);
+    const pipelineKey = (flag(ctx.args, 'key') ?? ctx.io.env['UNTILPROVEN_PIPELINE_KEY'] ?? '').trim() || null;
+    const result = await runLocalVerification(ctx.app, {
+      issueKey: key,
+      criterionId,
+      command,
+      cwd: ctx.io.cwd,
+      actorAccountId: ctx.person.accountId,
+      kind: requestedKind,
+      url: flag(ctx.args, 'url'),
+      pipelineKey,
+      env: { ...process.env, ...ctx.io.env },
+      now: ctx.io.now,
+    });
+    const signKey = signingKeyOf(ctx);
+    let signedKeyId: string | null = null;
+    if (signKey && result.verdict) {
+      const sig = signVerdict(result.criterion, result.evidence, result.verdict, signKey, (ctx.io.now ?? Date.now)());
+      ctx.app.store.saveSignature(result.verdict.id, sig);
+      signedKeyId = sig.keyId;
+    }
+    const view = await ctx.app.contracts.view(result.issueKey, ctx.person);
+    const modeNote = result.authenticatedPipeline ? 'authenticated pipeline' : 'local run (waits for review)';
+    const header = [
+      `Verified ${result.issueKey} (${result.criterion.id}) [${modeNote}]: exit ${result.exitCode}, ${result.evidence.checksPassed ? 'checks passed' : 'checks failed'}${
+        result.dirtyTree ? ' (held for review: dirty or modified working tree)' : ''
+      }${signedKeyId ? ` [signed:${signedKeyId}]` : ''}.`,
+    ];
+    print(
+      ctx,
+      {
+        issueKey: result.issueKey,
+        criterionId: result.criterion.id,
+        evidenceId: result.evidence.id,
+        exitCode: result.exitCode,
+        checksPassed: result.evidence.checksPassed,
+        authenticatedPipeline: result.authenticatedPipeline,
+        proven: Boolean(result.verdict),
+        dirtyTree: result.dirtyTree,
+        commit: result.evidence.details.commit ?? null,
+        ...(signedKeyId ? { signedKeyId } : {}),
+        view,
+      },
+      [...header, ...contractLines(view, { repo: result.repo, signedByEvidenceId: signedEvidenceMap(ctx.app, view.issue.id) })],
+    );
+    return result.evidence.checksPassed ? EXIT.ok : EXIT.notProven;
+  },
+
   async review(ctx) {
     const keys = ctx.args.positional[1] ? [ctx.args.positional[1]] : ctx.app.tasks.keys();
+    const repo = inspectRepo(ctx.io.cwd);
+    const baseRef = flag(ctx.args, 'base');
+    const baseDiff = repo && baseRef ? diffFromBase(repo.root, baseRef) : null;
+    if (repo && baseRef && !baseDiff) throw new UsageError(`Base git ref "${baseRef}" could not be resolved.`);
     const waiting = [];
     const lines: string[] = [];
+    if (baseDiff) {
+      lines.push(
+        `Diff vs ${baseDiff.baseRef} (${baseDiff.baseCommit.slice(0, 7)}): ${baseDiff.codeFiles.length} code file(s), ${baseDiff.testFiles.length} test file(s), ${baseDiff.storeFiles.length} store file(s).`,
+      );
+      if (baseDiff.testFiles.length > 0) lines.push(`  changed test files: ${baseDiff.testFiles.join(', ')}`);
+      else lines.push('  test files: none changed');
+      if (baseDiff.storeFiles.length > 0) lines.push(`  changed store files: ${baseDiff.storeFiles.join(', ')}`);
+      lines.push('');
+    }
     for (const key of keys) {
       const view = await ctx.app.contracts.view(key, ctx.person);
       for (const criterion of view.criteria) {
         for (const evidence of criterion.evidence) {
           if (evidence.standing !== 'pending' && !(evidence.standing === 'self_accepted' && view.policy.requireIndependent)) continue;
-          waiting.push({ key: view.issue.key, criterion: criterion.text, evidence });
-          lines.push(`${view.issue.key}  ${criterion.text}`, ...evidenceLines(evidence), '');
+          const gitFindings = repo ? inspectEvidenceGit(repo, evidence) : [];
+          waiting.push({
+            key: view.issue.key,
+            criterion: criterion.text,
+            evidence,
+            ...(gitFindings.length > 0 ? { gitFindings } : {}),
+          });
+          lines.push(
+            `${view.issue.key}  ${criterion.text}`,
+            ...evidenceLines(evidence, { criterionEvidence: criterion.evidence, repo }),
+            '',
+          );
         }
       }
     }
     if (waiting.length > 0) lines.push('Decide with: untilproven accept EVIDENCE_ID   or   untilproven reject EVIDENCE_ID --reason "<why>"');
-    print(ctx, waiting, waiting.length > 0 ? lines : ['No evidence waits for a review.']);
+    print(ctx, waiting, waiting.length > 0 ? lines : [...lines, 'No evidence waits for a review.']);
     return EXIT.ok;
+  },
+
+  async audit(ctx) {
+    const keys = ctx.args.positional.slice(1);
+    const trustedKeys = loadExternalTrustedKeys(ctx);
+    const verifyGit = has(ctx.args, 'verify-git');
+    if (verifyGit && !inspectRepo(ctx.io.cwd)) {
+      throw new UsageError('--verify-git requires running inside a git repository.');
+    }
+    const report = await auditLocalStore(ctx.app, {
+      keys: keys.length > 0 ? keys : undefined,
+      cwd: ctx.io.cwd,
+      trustedKeys,
+      strictGit: verifyGit,
+      baseRef: flag(ctx.args, 'base') ?? null,
+    });
+    print(ctx, report, formatAuditLines(report));
+    return report.ok ? EXIT.ok : EXIT.notProven;
   },
 
   async accept(ctx) {
@@ -382,6 +560,12 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     else if (has(ctx.args, 'closed')) keys = byStatus('done');
     else if (has(ctx.args, 'in-progress')) keys = byStatus('in-progress');
     else if (keys.length === 0) throw new UsageError('Give one or more task keys, or --all, --closed or --in-progress.');
+    const runAudit = has(ctx.args, 'audit');
+    const verifyGit = has(ctx.args, 'verify-git');
+    const trustedKeys = loadExternalTrustedKeys(ctx);
+    if (verifyGit && !inspectRepo(ctx.io.cwd)) {
+      throw new UsageError('--verify-git requires running inside a git repository.');
+    }
     const results = [];
     for (const key of keys) {
       if (!ctx.app.tasks.get(key)) throw new PodError('not_found', `There is no task ${key}.`);
@@ -392,20 +576,45 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
         reason: view.gate.reason,
         proven: view.summary.proven,
         total: view.summary.total,
-        // What the agent can still act on: criteria with no evidence, or only evidence that was turned away.
-        // A criterion that needs an attestation is a person's to prove, so it is not among them.
         needsEvidence: open(view).filter((c) => c.requiredKind !== 'attestation').map((c) => c.text),
         needsAttestation: open(view).filter((c) => c.requiredKind === 'attestation').length,
         waitsForReview: view.summary.submitted,
       });
     }
+    if (has(ctx.args, 'hook')) return hookAnswer(ctx, results.filter((r) => !r.pass));
+
+    let integrityErrors: AuditFinding[] = [];
+    if (keys.length > 0 && (runAudit || verifyGit || trustedKeys)) {
+      const report = await auditLocalStore(ctx.app, {
+        keys,
+        cwd: ctx.io.cwd,
+        trustedKeys,
+        strictGit: verifyGit,
+      });
+      integrityErrors = report.findings.filter((f) => {
+        if (f.severity !== 'error') return false;
+        if (f.code.startsWith('signature.')) return Boolean(trustedKeys);
+        if (f.code.startsWith('git.')) return verifyGit;
+        if (f.code.startsWith('store.')) return runAudit || Boolean(trustedKeys);
+        return false;
+      });
+      for (const result of results) {
+        const taskErrors = integrityErrors.filter((f) => f.issueKey?.toUpperCase() === result.key.toUpperCase());
+        if (taskErrors.length > 0) {
+          result.pass = false;
+          result.reason = taskErrors.map((e) => e.message).join(' ');
+        }
+      }
+    }
+
     const failed = results.filter((r) => !r.pass);
-    if (has(ctx.args, 'hook')) return hookAnswer(ctx, failed);
-    print(ctx, { pass: failed.length === 0, results }, [
+    const pass = failed.length === 0 && integrityErrors.length === 0;
+    print(ctx, { pass, results, ...(integrityErrors.length > 0 ? { integrityErrors } : {}) }, [
       ...results.map((r) => `${r.pass ? 'PASS' : 'NO  '}  ${r.key}  ${r.reason}`),
-      failed.length === 0 ? `Gate: PASS (${results.length} checked).` : `Gate: NO. ${failed.length} of ${results.length} not proven.`,
+      ...integrityErrors.filter((e) => !e.issueKey).map((e) => `NO    [${e.code}] ${e.message}`),
+      pass ? `Gate: PASS (${results.length} checked).` : `Gate: NO. ${failed.length || integrityErrors.length} check(s) failed.`,
     ]);
-    return failed.length === 0 ? EXIT.ok : EXIT.notProven;
+    return pass ? EXIT.ok : EXIT.notProven;
   },
 
   async meter(ctx) {
@@ -433,16 +642,11 @@ const open = (view: ContractView): CriterionView[] => view.criteria.filter((c) =
 /** Exit code a harness reads as "do not stop yet". Claude Code's Stop hook uses 2 and passes stderr to the agent. */
 export const HOOK_BLOCK = 2;
 
-/**
- * The answer for a hook that runs when the agent is about to stop. It holds the agent
- * only while the agent can do something about it. Evidence that waits for a person's
- * review is not the agent's to settle, so that lets it stop, with a note.
- */
 function hookAnswer(ctx: Context, failed: Array<{ key: string; needsEvidence: string[]; needsAttestation: number; waitsForReview: number }>): number {
-  const open = failed.filter((r) => r.needsEvidence.length > 0);
-  if (open.length > 0) {
+  const openItems = failed.filter((r) => r.needsEvidence.length > 0);
+  if (openItems.length > 0) {
     ctx.io.err('UntilProven: this work is not proven, so do not report it as done.');
-    for (const r of open) for (const text of r.needsEvidence) ctx.io.err(`  ${r.key} needs evidence: ${text}`);
+    for (const r of openItems) for (const text of r.needsEvidence) ctx.io.err(`  ${r.key} needs evidence: ${text}`);
     ctx.io.err('Submit evidence for each with the submit-evidence tool. If a criterion cannot be met, say so to the person instead of claiming it.');
     return HOOK_BLOCK;
   }
@@ -458,7 +662,13 @@ async function verdict(ctx: Context, decision: 'accepted' | 'rejected'): Promise
   const evidenceId = need(ctx.args, 1, 'the id of the evidence');
   const issueId = await findEvidence(ctx, evidenceId);
   const view = await ctx.app.contracts.recordVerdict(issueId, ctx.person, { evidenceId, decision, reason: flag(ctx.args, 'reason') ?? null });
-  print(ctx, view, [`${decision === 'accepted' ? 'Accepted' : 'Rejected'} ${evidenceId} as ${ctx.person.accountId}.`, ...contractLines(view)]);
+  const signKey = signingKeyOf(ctx);
+  const signedKeyId = signKey ? signLatestVerdict(ctx, issueId, evidenceId, signKey) : null;
+  const signedNote = signedKeyId ? ` (signed with key ${signedKeyId})` : '';
+  print(ctx, view, [
+    `${decision === 'accepted' ? 'Accepted' : 'Rejected'} ${evidenceId} as ${ctx.person.accountId}${signedNote}.`,
+    ...contractLines(view, { signedByEvidenceId: signedEvidenceMap(ctx.app, view.issue.id) }),
+  ]);
   return EXIT.ok;
 }
 
@@ -476,15 +686,42 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return EXIT.ok;
   }
   if (!command || has(args, 'help') || command === 'help') {
-    io.out(USAGE);
+    io.out(usageText(VERSION));
     return command || has(args, 'help') ? EXIT.ok : EXIT.error;
   }
   try {
     if (command === 'demo') {
       return runDemo(io.out) ? EXIT.ok : EXIT.notProven;
     }
+    if (command === 'keygen') {
+      const allow = (io.env['UNTILPROVEN_ALLOW_NONINTERACTIVE'] ?? io.env['POD_ALLOW_NONINTERACTIVE']) === '1';
+      if (!io.interactive && !allow) {
+        throw new PodError(
+          'forbidden',
+          'Only a person may generate a signing key, and this command is not running in a terminal. Run it yourself. A pipeline that acts for a reviewer sets UNTILPROVEN_ALLOW_NONINTERACTIVE=1 (or POD_ALLOW_NONINTERACTIVE=1).',
+        );
+      }
+      const outPath = flag(args, 'out');
+      if (!outPath) throw new UsageError('Give where to write the private key with --out PATH (store it outside the repository).');
+      const pubPath = flag(args, 'pub');
+      const name = flag(args, 'name') ?? (flag(args, 'as') ?? io.env['UNTILPROVEN_USER'] ?? io.env['POD_USER'] ?? userInfo().username).trim();
+      const pair = generateSigningKeyPair(name || undefined);
+      const written = writeKeyFiles(resolve(io.cwd, outPath), pair, pubPath ? resolve(io.cwd, pubPath) : undefined);
+      const repo = inspectRepo(io.cwd);
+      if (repo && isInsideOrEqual(resolve(repo.root), written.privatePath)) {
+        io.err('Warning: the private key is inside the git repository. Move it outside the repo and outside any environment the coding agent can read.');
+      }
+      if (has(args, 'json')) {
+        io.out(JSON.stringify({ keyId: pair.keyId, privatePath: written.privatePath, publicPath: written.publicPath, trustedKeyEntry: pair.entry }, null, 2));
+      } else {
+        io.out(`Created Ed25519 signing key ${pair.keyId}`);
+        io.out(`  private key: ${written.privatePath} (mode 0600; keep outside the repo and agent environment)`);
+        if (written.publicPath) io.out(`  trusted keyring: ${written.publicPath}`);
+      }
+      return EXIT.ok;
+    }
     if (command === 'init') {
-      const given = flag(args, 'dir');
+      const given = flag(args, 'dir') ?? (io.env['UNTILPROVEN_DIR']?.trim() || undefined);
       let root: string;
       let isLegacy = false;
       if (given) {
@@ -514,7 +751,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     const handler = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
     if (!handler) throw new UsageError(`Unknown command ${command}. Run "untilproven help".`);
-    const given = flag(args, 'dir');
+    const given = flag(args, 'dir') ?? (io.env['UNTILPROVEN_DIR']?.trim() || undefined);
     let root: string;
     let isLegacy = false;
     if (given) {

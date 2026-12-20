@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, normalizeSettings } from '../core/settings';
 import { Criterion, Evidence, ProjectSettings, ProofSummary, Verdict } from '../core/types';
 import { ContractBundle, ContractRow, ContractStore, ContractSummaryRow, EventCount, EventRow, PipelineKey, SampleMarker } from '../store/types';
 import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, replaceStoreFile, unsafeDirMessage } from './path-guard';
+import { VerdictSignature } from './signing';
 
 /**
  * The store of the local adapter: one JSON file.
@@ -36,6 +37,8 @@ export interface State {
   comments: LocalComment[];
   /** Absent in a file written before pipeline keys existed. */
   pipelineKeys?: Record<string, PipelineKey>;
+  /** Ed25519 signatures keyed by verdict id. Absent when no verdict has been signed. */
+  signatures?: Record<string, VerdictSignature>;
 }
 
 const empty = (): State => ({
@@ -305,6 +308,7 @@ export class FileStore implements ContractStore {
 
   async purgeIssue(issueId: string): Promise<void> {
     this.change((state) => {
+      const removedVerdicts = new Set(state.verdicts.filter((v) => v.issueId === issueId).map((v) => v.id));
       state.contracts = state.contracts.filter((c) => c.issueId !== issueId);
       delete state.summaries[issueId];
       state.samples = state.samples.filter((s) => s.issueId !== issueId);
@@ -313,7 +317,18 @@ export class FileStore implements ContractStore {
       state.verdicts = state.verdicts.filter((v) => v.issueId !== issueId);
       state.events = state.events.filter((e) => e.issueId !== issueId);
       state.comments = state.comments.filter((c) => c.issueId !== issueId);
+      if (state.signatures) {
+        for (const id of removedVerdicts) delete state.signatures[id];
+      }
     });
+  }
+
+  saveSignature(verdictId: string, signature: VerdictSignature): void {
+    this.change((state) => void ((state.signatures ??= {})[verdictId] = signature));
+  }
+
+  signatureOf(verdictId: string): VerdictSignature | undefined {
+    return this.read().signatures?.[verdictId];
   }
 
   addComment(comment: LocalComment): void {

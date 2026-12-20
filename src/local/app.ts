@@ -4,6 +4,7 @@ import { AgentService } from '../services/agent';
 import { ContractService } from '../services/contracts';
 import { GateService } from '../services/gate';
 import { ProjectService } from '../services/project';
+import { ReceiptService } from '../services/receipts';
 import { FileStore, storeFile } from './file-store';
 import { LocalWorkGateway } from './local-gateway';
 import { isStrictlyInside } from './path-guard';
@@ -22,6 +23,7 @@ export interface LocalApp {
   contracts: ContractService;
   projects: ProjectService;
   gate: GateService;
+  receipts: ReceiptService;
   agent: AgentService;
 }
 
@@ -131,6 +133,7 @@ export function openLocal(root: string, now?: () => number): LocalApp {
   const contracts = new ContractService(store, work, now);
   const projects = new ProjectService(store, work, now);
   const gate = new GateService(store, work, now);
+  const receipts = new ReceiptService(store, work, now);
   const agent = new AgentService(contracts, projects, work, store, { linked: async () => null });
-  return { root, tasks, store, work, contracts, projects, gate, agent };
+  return { root, tasks, store, work, contracts, projects, gate, receipts, agent };
 }
