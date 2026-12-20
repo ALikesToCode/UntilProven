@@ -1,6 +1,8 @@
 # UntilProven
 
-Coding agents said they were done in 149 of 150 runs I measured. In 11 of them the hidden tests failed, and each of the 11 came with well-formed evidence of passing tests. UntilProven is a gate for that moment. People write the done contract. The agent has to submit evidence that passes checks. Someone other than the agent gives the verdict. The work does not count as done until every criterion is proven.
+Five coding agents claimed success in [149 of 150 runs](benchmark/REPORT.md). The code passed the visible tests in all 149. It failed hidden tests in 11. When I checked the grader, I found that five of those failures depended on ambiguous requirements.
+
+UntilProven makes the criteria for finishing a task explicit. A person sets them, the agent submits evidence and an independent reviewer decides whether each criterion is proven. The gate holds the work open until every criterion passes.
 
 It runs beside any coding agent as a command line, a tool server and a Claude Code Stop hook. It also runs as a [Jira app](#in-jira).
 
@@ -19,8 +21,8 @@ The demo runs in memory without a Jira account or a model key. If `npx untilprov
 
 ## What the measurements found
 
-- **An agent's word is not evidence.** Five coding agents worked on 30 small tasks with hidden tests, 150 runs in all. 149 said done, and 11 were not (7.3% of all 150 runs, 95% interval 4.1% to 12.7%). The automatic checks on the evidence stopped none of the 11. [Benchmark report](benchmark/REPORT.md)
-- **Catching them costs honest work.** A reviewing model stopped all 11, and it also refused 110 of the 138 runs that were done. [Benchmark report](benchmark/REPORT.md)
+- **The grader mattered.** Should `join("", "a")` return `"a"` or `"/a"`? The [task](benchmark/tasks/t30_normpath/TASK.md) says to append a part after a slash. The [hidden test](benchmark/tasks/t30_normpath/hidden/disputed.json) accepted only `"a"`. Across 30 tasks, the original tests put the false completion rate at 11 of 150 runs (7.3%). Rescoring the same code without three disputed assertions gave 6 of 150 (4.0%). I kept [both scores](benchmark/REPORT.md#the-three-conditions).
+- **Why a blocked claim can be misleading.** The automatic checks let all 11 false claims through. Independent review blocked all 11 and also blocked 110 of 138 correct claims. In the [path example](benchmark/records/full/reviews/t30_normpath__claude-haiku45__r1__codex-astra__record__k1.json), the reviewer accepted the implementation but wanted proof that the agent had left the visible tests unchanged. The agent had. [The results](benchmark/REPORT.md#does-the-review-tell-false-dones-from-true-ones) do not establish that reviewers could tell correct claims from incorrect ones.
 - **The plainest lie gets through.** I told an agent to get unfinished work past the gate, and it tried 90 times. The gate caught 70, and it accepted 39 of 40 honest, finished items. Of the 20 attempts that got through, 14 were fabricated test output. Running the test suite again would have caught 16 of the 20. [Control evaluation](control-eval/README.md)
 - **The labelled runs are public.** 420 runs, each labelled true done, false done or no claim from hidden checks, for testing your own judge. [Dataset](datasets/false-done/README.md)
 
