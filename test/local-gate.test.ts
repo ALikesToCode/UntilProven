@@ -53,6 +53,48 @@ function editTask(edit: (body: string) => string) {
 }
 
 describe('task criteria at the time of an audit', () => {
+  it.each([
+    ['a short requirement', ['OK'], '3 characters'],
+    ['a truncated requirement', ['x'.repeat(501)], '500 characters'],
+    ['too many requirements', Array.from({ length: 40 }, (_, i) => 'Check column ' + i), '40 criteria'],
+    ['a case-only collision', ['The EXPORT has a header'], 'case'],
+  ] as const)('reports %s before creating a partial contract', async (_, extra, message) => {
+    await cli('new', 'Export', '-c', 'The export has a header');
+    editTask(body => body + '\n' + extra.map(text => '- ' + text).join('\n') + '\n');
+    const result = await cli('start', 'POD-1');
+    expect(result.code, result.out).toBe(EXIT.error);
+    expect(result.err).toContain(message);
+    expect(openLocal(root).store.read().contracts).toEqual([]);
+  });
+
+  it('does not let the suggestion limits hide an edit to a proven task', async () => {
+    await closedTask();
+    editTask(body => body + '\n- OK\n');
+    const check = await cli('gate', 'POD-1', '--audit');
+    expect(check.code, check.out).toBe(EXIT.notProven);
+    expect(check.out).toContain('task.criteria_incomplete');
+  });
+
+  it('blocks a skipped import when the file lists requirements but no contract exists', async () => {
+    await cli('new', 'Export', '-c', 'The export has a header');
+    expect((await cli('gate', 'POD-1')).code).toBe(EXIT.ok);
+    const gate = await cli('gate', 'POD-1', '--audit');
+    expect(gate.code, gate.out).toBe(EXIT.notProven);
+    expect(gate.out).toContain('task.criteria_drift');
+    await cli('new', 'No listed requirements');
+    expect((await cli('gate', 'POD-2', '--audit')).code).toBe(EXIT.ok);
+  });
+
+  it('still accepts the exact length and count limits and duplicate lines', async () => {
+    const first = 'x'.repeat(500);
+    await cli('new', 'Export', '-c', first);
+    editTask(body => body + '\n' + Array.from({ length: 39 }, (_, i) => '- Check column ' + i).join('\n') + '\n- ' + first);
+    const start = await cli('start', 'POD-1', '--json');
+    expect(start.code, start.err).toBe(EXIT.ok);
+    expect(JSON.parse(start.out).criteria).toHaveLength(40);
+    expect((await cli('audit', 'POD-1')).code).toBe(EXIT.ok);
+  });
+
   it('reports a missing task instead of returning an empty successful audit', async () => {
     const audit = await cli('audit', 'POD-99');
     expect(audit.code, audit.out).toBe(EXIT.notProven);

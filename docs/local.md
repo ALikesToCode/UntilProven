@@ -59,6 +59,8 @@ The file name is the key. Set `status` to `todo`, `in-progress` or `done`. A mis
 
 Write a task in any editor. The commands add `created` and `status-changed` dates. A file without them counts as created, and as closed if it says `done`, when the file was last changed. The app reads criteria from a list under a heading or a label such as "Acceptance criteria", "Definition of done" or "Done when", the same way the Jira app reads a description.
 
+Use up to 40 distinct criteria, each 3 to 500 characters long. Exact duplicates count once. Reword lines that differ only in letter case. If a requirement falls outside these limits, `start` stops before creating a partial contract and an audit reports `task.criteria_incomplete` on an existing contract.
+
 If you commit `.untilproven/` with the code, a pull request shows who accepted what. Everyone who can read the checkout can read the task files and `state.json`. For private records, use a store the agent cannot access.
 
 ## What a person does
@@ -120,7 +122,7 @@ untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilp
 - `--verify-git` requires a clean Git checkout apart from store changes. Test runs and builds that prove a criterion must cite a commit that resolves to `HEAD`. Signing a run on edited files cannot satisfy this check. Run it again on the clean commit and sign the new result.
 - `--trusted-keys` requires an independent, signed approval for every active criterion, even when project settings allow self-review or turn off the gate. At least one of those approvals must cover the current set of criteria. Removing a requirement after review can therefore require fresh approval. The gate refuses keyrings inside the store or the Git checkout. Protect the external keyring from edits.
 
-Both `--audit` and `--trusted-keys` block a task if a requirement in the file has no active match, even if someone retired it earlier. They also block a task if a requirement imported from the file disappears or changes wording. Case matters. Extra spaces and checkbox marks do not. You can still keep additional criteria in the contract alone.
+Both `--audit` and `--trusted-keys` block a task if a requirement in the file has no active match. This includes tasks whose contract was never started and requirements someone retired earlier. They also block a task if a requirement imported from the file disappears or changes wording. Case matters. Extra spaces and checkbox marks do not. You can still keep additional criteria in the contract alone.
 
 If the gate reports `task.criteria_drift`, check the file first. Restore accidental edits. For an intended change, run `untilproven show POD-1` and copy the old criterion ID. Use `criterion` with the new wording and `--replace ID`, or `--retire ID` if the requirement no longer applies. Add new requirements with `criterion` alone. Review fresh evidence and run the gate again.
 

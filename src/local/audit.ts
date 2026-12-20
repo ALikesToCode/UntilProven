@@ -1,6 +1,6 @@
 import { checksPassed, runChecks } from '../core/checks';
 import { PodError } from '../core/errors';
-import { extractCriteria } from '../core/extract';
+import { inspectCriteria } from '../core/extract';
 import {
   attestationIndependent,
   criterionProof,
@@ -242,9 +242,12 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     }
 
     // Task file criteria drift
-    if (task && contract) {
-      const fileCriteria = extractCriteria(markdownToAdf(task.body)).map((c) => normText(c.text));
-      const fileSet = new Set(fileCriteria);
+    if (task) {
+      const file = inspectCriteria(markdownToAdf(task.body));
+      for (const problem of file.problems) {
+        add('error', 'task.criteria_incomplete', issueId, `tasks/${issueId}.md could not be checked in full. ${problem}`);
+      }
+      const fileSet = new Set(file.criteria.map((c) => normText(c.text)));
       const activeSet = new Set(activeCriteria.map((c) => normText(c.text)));
       for (const criterion of activeCriteria) {
         if (criterion.source === 'description' && !fileSet.has(normText(criterion.text))) {

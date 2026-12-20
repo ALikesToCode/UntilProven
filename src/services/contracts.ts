@@ -1,6 +1,6 @@
 import { checksPassed, isHttpUrl, runChecks, sanitizeDetails } from '../core/checks';
 import { PodError } from '../core/errors';
-import { extractCriteria } from '../core/extract';
+import { MAX_CRITERIA, extractCriteria, inspectCriteria } from '../core/extract';
 import { newId } from '../core/ids';
 import {
   attestationIndependent,
@@ -46,7 +46,7 @@ import {
   VerdictInput,
 } from './view';
 
-export const MAX_CRITERIA = 40;
+export { MAX_CRITERIA };
 export const MAX_EVIDENCE_PER_CRITERION = 50;
 const HISTORY_LIMIT = 100;
 const FAILED_PIPELINE = 'The pipeline failed on this commit. Wait for a passing rerun before accepting this evidence.';
@@ -107,7 +107,7 @@ export class ContractService {
     const session = await this.open(issueRef);
     const { issue, bundle, settings } = session;
     if (bundle.contract) throw new PodError('conflict', 'This work item already has a done contract.');
-    const suggestions = options.withSuggestions ? suggest(issue, settings, []) : [];
+    const suggestions = options.withSuggestions ? suggest(issue, settings, [], 'apply') : [];
     if (caller.via !== 'ui' && suggestions.length === 0) {
       throw new PodError(
         'invalid',
@@ -145,7 +145,7 @@ export class ContractService {
     onlyPeople(caller);
     const session = await this.open(issueRef);
     const { issue, bundle, settings } = session;
-    const suggestions = suggest(issue, settings, bundle.criteria);
+    const suggestions = suggest(issue, settings, bundle.criteria, 'apply');
     if (suggestions.length === 0) {
       throw new PodError('invalid', 'Every criterion found in the description is already in the contract.');
     }
@@ -677,17 +677,25 @@ function toEvidenceView(
 }
 
 /** Criteria the description and the project rules call for that are not in `existing`. */
-export function suggest(issue: IssueInfo, settings: ProjectSettings, existing: Criterion[]): Suggestion[] {
+export function suggest(issue: IssueInfo, settings: ProjectSettings, existing: Criterion[], mode: 'preview' | 'apply' = 'preview'): Suggestion[] {
+  const { criteria, problems } = inspectCriteria(issue.description);
+  if (mode === 'apply' && problems.length) {
+    throw new PodError('invalid', `Cannot import every criterion from ${issue.key}. ${problems.join(' ')}`);
+  }
   // Retired criteria count as taken: a person removed them on purpose.
   const taken = new Set(existing.map((c) => textKey(c.text)));
   const out: Suggestion[] = [];
   const offer = (suggestion: Suggestion) => {
     const key = textKey(suggestion.text);
-    if (taken.has(key) || out.length >= MAX_CRITERIA) return;
+    if (taken.has(key)) return;
+    if (out.length >= MAX_CRITERIA) {
+      if (mode === 'apply') throw new PodError('invalid', `The description and project rules together exceed ${MAX_CRITERIA} criteria.`);
+      return;
+    }
     taken.add(key);
     out.push(suggestion);
   };
-  for (const found of extractCriteria(issue.description)) {
+  for (const found of criteria) {
     offer({ text: found.text, requiredKind: 'any', source: 'description', sourceRef: found.anchor });
   }
   for (const rule of rulesFor(settings, issue.issueType)) {

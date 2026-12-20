@@ -19,7 +19,7 @@ export interface ExtractedCriterion {
   suggestedKind: RequiredKind;
 }
 
-const MAX_CRITERIA = 40;
+export const MAX_CRITERIA = 40;
 const MAX_LENGTH = 500;
 
 // A line that introduces criteria. Group 1 is the label, group 2 anything after it.
@@ -33,13 +33,20 @@ const GHERKIN_START = /^\s*(scenario|given)\b/i;
 
 interface Collector {
   out: ExtractedCriterion[];
-  seen: Set<string>;
+  seen: Map<string, string>;
+  problems: Set<string>;
 }
 
 export function extractCriteria(doc: AdfNode | null | undefined): ExtractedCriterion[] {
-  const collector: Collector = { out: [], seen: new Set() };
+  return inspectCriteria(doc).criteria;
+}
+
+/** Previews can show shortened suggestions. A contract or an audit needs to
+ * know when those suggestions could not represent the whole requirement. */
+export function inspectCriteria(doc: AdfNode | null | undefined) {
+  const collector: Collector = { out: [], seen: new Map(), problems: new Set() };
   if (doc?.content) walkBlocks(doc.content, collector);
-  return collector.out;
+  return { criteria: collector.out, problems: [...collector.problems] };
 }
 
 function walkBlocks(blocks: AdfNode[], c: Collector): void {
@@ -177,15 +184,27 @@ function listItemTexts(list: AdfNode): string[] {
 }
 
 function add(c: Collector, raw: string, anchor: string): void {
-  if (c.out.length >= MAX_CRITERIA) return;
   let text = raw.replace(/\s+/g, ' ').trim();
   text = text.replace(/^\[[ xX]?\]\s*/, '');
-  if (text.length < 3) return;
+  if (text.length < 3) {
+    if (text && !/^[-*+]$/.test(text)) c.problems.add('Write at least 3 characters for each criterion.');
+    return;
+  }
   if (EXPECTED.test(anchor)) text = `Expected: ${text}`;
-  if (text.length > MAX_LENGTH) text = text.slice(0, MAX_LENGTH - 1).trimEnd() + '…';
+  if (text.length > MAX_LENGTH) {
+    c.problems.add(`Split criteria over ${MAX_LENGTH} characters into smaller ones.`);
+    text = text.slice(0, MAX_LENGTH - 1).trimEnd() + '…';
+  }
   const key = text.toLowerCase();
-  if (c.seen.has(key)) return;
-  c.seen.add(key);
+  if (c.seen.has(key)) {
+    if (c.seen.get(key) !== text) c.problems.add('Reword criteria that differ only in letter case.');
+    return;
+  }
+  if (c.out.length >= MAX_CRITERIA) {
+    c.problems.add(`Split the work into tasks with at most ${MAX_CRITERIA} criteria each.`);
+    return;
+  }
+  c.seen.set(key, text);
   c.out.push({ text, anchor, suggestedKind: suggestKind(text) });
 }
 

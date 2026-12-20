@@ -1,5 +1,5 @@
 import { PodError } from '../core/errors';
-import { extractCriteria } from '../core/extract';
+import { inspectCriteria } from '../core/extract';
 import { Caller } from '../services/contracts';
 import { ContractView, CriterionInput } from '../services/view';
 import { LocalApp } from './app';
@@ -17,7 +17,9 @@ export async function reviseCriterion(
   if (!current) throw new PodError('not_found', `No active criterion has that id. Run "untilproven show ${key}" to list the current ids.`);
   const issue = await app.work.getIssue(key);
   if (!issue) throw new PodError('not_found', `There is no task ${key}.`);
-  const listed = new Set(extractCriteria(issue.description).map(c => c.text));
+  const { criteria, problems } = inspectCriteria(issue.description);
+  if (problems.length) throw new PodError('invalid', `Check tasks/${issue.key}.md first. ${problems.join(' ')}`);
+  const listed = new Set(criteria.map(c => c.text));
   const text = replacement?.text.replace(/\s+/g, ' ').trim() ?? '';
   if (text !== current.text && listed.has(current.text)) {
     throw new PodError('conflict', `tasks/${issue.key}.md still lists "${current.text}". Edit the file first.`);

@@ -219,6 +219,19 @@ describe('editing criteria', () => {
     expect(view.criteria[1]!.id).not.toBe(criterionId(created, 1));
   });
 
+  it('does not silently omit project rules that overflow a full description', async () => {
+    const items = Array.from({ length: 40 }, (_, i) => 'Check export field ' + i);
+    jira.add(issueInfo({ description: doc(h(2, 'Acceptance criteria'), ul(...items)) }));
+    store.settings.set('10000', {
+      ...DEFAULT_SETTINGS, rules: [{ id: 'r1', text: 'Review the docs', requiredKind: 'document', issueTypes: [] }],
+    });
+    expect((await service.view('MOBL-1', ALICE)).suggestions).toHaveLength(40);
+    await expectError(service.createContract('MOBL-1', ALICES_AGENT, { withSuggestions: true }), 'invalid');
+    await expectError(service.addSuggested('MOBL-1', ALICE), 'invalid');
+    expect(store.contracts.size).toBe(0);
+    expect(store.criteria).toHaveLength(0);
+  });
+
   it('caps the number of criteria', async () => {
     const many = Array.from({ length: 40 }, (_, i) => ({ text: `Criterion number ${i + 1}` }));
     await service.addCriteria('MOBL-1', ALICE, many);
