@@ -9,11 +9,13 @@ import { parseTask } from '../src/local/tasks';
 let workspace: string;
 let root: string;
 let now: number;
+let env: Record<string, string>;
 
 beforeEach(async () => {
   workspace = mkdtempSync(join(tmpdir(), 'untilproven-gate-'));
   root = join(workspace, '.untilproven');
   now = Date.UTC(2026, 11, 19);
+  env = { UNTILPROVEN_USER: 'reviewer' };
   expect((await cli('init')).code).toBe(EXIT.ok);
 });
 
@@ -28,7 +30,7 @@ async function invoke(interactive: boolean, ...args: string[]) {
     cwd: workspace,
     now: () => ++now,
     interactive,
-    env: { UNTILPROVEN_USER: 'reviewer' },
+    env,
     out: line => out.push(line),
     err: line => err.push(line),
   });
@@ -184,6 +186,61 @@ describe('task criteria at the time of an audit', () => {
     const id = JSON.parse(added.out).criteria[1].id;
     expect((await cli('attest', 'POD-1', id, 'The totals match.')).code).toBe(EXIT.ok);
     expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.ok);
+  });
+});
+
+describe('checks requested when closing a task', () => {
+  it('refuses an edited requirement before changing status or recording a transition', async () => {
+    await closedTask();
+    expect((await cli('move', 'POD-1', 'in-progress')).code).toBe(EXIT.ok);
+    editTask(body => body.replace('a header', 'two headers'));
+    const before = openLocal(root).store.read();
+    const result = await cli('move', 'POD-1', 'done', '--audit', '--json');
+    expect(result.code).toBe(EXIT.notProven);
+    expect(JSON.parse(result.out)).toMatchObject({
+      key: 'POD-1', status: 'in-progress', pass: false,
+      integrityErrors: expect.arrayContaining([expect.objectContaining({ code: 'task.criteria_drift' })]),
+    });
+    expect(openLocal(root).tasks.get('POD-1')?.status).toBe('in-progress');
+    expect(openLocal(root).store.read()).toEqual(before);
+    editTask(body => body.replace('two headers', 'a header'));
+    expect((await cli('move', 'POD-1', 'done', '--audit')).code).toBe(EXIT.ok);
+  });
+
+  it('checks even a task already marked done when asked', async () => {
+    await closedTask();
+    editTask(body => body + '\n- Check the date column\n');
+    const result = await cli('move', 'POD-1', 'done', '--audit');
+    expect(result.code).toBe(EXIT.notProven);
+    expect(result.err).toContain('task.criteria_drift');
+  });
+
+  it('cannot close when a requested Git check cannot run or an approval is unsigned', async () => {
+    await closedTask();
+    await cli('move', 'POD-1', 'in-progress');
+    const gitCheck = await cli('move', 'POD-1', 'done', '--verify-git');
+    expect(gitCheck.code).toBe(EXIT.error);
+    expect(gitCheck.err).toContain('Git checkout');
+    const ring = join(workspace, 'reviewers.json');
+    expect((await cli('keygen', '--out', join(workspace, 'signer'), '--pub', ring)).code).toBe(EXIT.ok);
+    const approval = await cli('move', 'POD-1', 'done', '--trusted-keys', ring);
+    expect(approval.code).toBe(EXIT.notProven);
+    expect(approval.err).toContain('signature.missing');
+    expect(openLocal(root).tasks.get('POD-1')?.status).toBe('in-progress');
+  });
+
+  it('uses the configured keyring for closing and still allows reopening unsigned work', async () => {
+    await closedTask();
+    const signer = join(workspace, 'signer');
+    const ring = join(workspace, 'reviewers.json');
+    expect((await cli('keygen', '--out', signer, '--pub', ring)).code).toBe(EXIT.ok);
+    env.UNTILPROVEN_TRUSTED_KEYS = ring;
+    expect((await cli('move', 'POD-1', 'in-progress')).code).toBe(EXIT.ok);
+    expect((await cli('move', 'POD-1', 'done')).code).toBe(EXIT.notProven);
+    const id = JSON.parse((await cli('show', 'POD-1', '--json')).out).criteria[0].id;
+    expect((await cli('attest', 'POD-1', id, 'I verified the header again.', '--sign-key', signer)).code).toBe(EXIT.ok);
+    const close = await cli('move', 'POD-1', 'done', '--audit');
+    expect(close.code, close.err).toBe(EXIT.ok);
   });
 });
 

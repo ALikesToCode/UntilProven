@@ -196,6 +196,24 @@ function loadExternalTrustedKeys(ctx: Context) {
   return loadTrustedKeys(reviewerKeyPaths(ctx.io.cwd, ctx.app.root)(raw, '--trusted-keys'));
 }
 
+/** A requested release check has the same meaning before and during a move to Done. */
+async function gateErrors(ctx: Context, keys: string[], all = false): Promise<AuditFinding[]> {
+  const runAudit = has(ctx.args, 'audit');
+  const verifyGit = has(ctx.args, 'verify-git');
+  const trustedKeys = loadExternalTrustedKeys(ctx);
+  if (!runAudit && !verifyGit && !trustedKeys) return [];
+  if (keys.length === 0) throw new UsageError('No tasks selected for verification. Name the task keys to check.');
+  const report = await auditLocalStore(ctx.app, {
+    keys: all ? undefined : keys, cwd: ctx.io.cwd, trustedKeys, strictGit: verifyGit,
+  });
+  return report.findings.filter(finding => {
+    if (finding.severity !== 'error') return false;
+    if (finding.code.startsWith('signature.')) return Boolean(trustedKeys);
+    if (finding.code.startsWith('git.')) return verifyGit;
+    return runAudit || Boolean(trustedKeys);
+  });
+}
+
 async function findEvidence(ctx: Context, evidenceId: string): Promise<string> {
   const row = ctx.app.store.read().evidence.find((e) => e.id === evidenceId);
   if (!row) throw new PodError('not_found', `No evidence has the id ${evidenceId}. Run "untilproven review" for the ids.`);
@@ -526,6 +544,14 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     if (!STATUSES.includes(status)) throw new UsageError(`The status is one of: ${STATUSES.join(', ')}.`);
     const task = ctx.app.tasks.get(key);
     if (!task) throw new PodError('not_found', `There is no task ${key}.`);
+    if (status === 'done') {
+      const integrityErrors = await gateErrors(ctx, [task.key]);
+      if (integrityErrors.length) {
+        if (ctx.json) print(ctx, { key: task.key, status: task.status, pass: false, integrityErrors }, []);
+        else for (const error of integrityErrors) ctx.io.err(`UntilProven [${error.code}] ${error.message}`);
+        return EXIT.notProven;
+      }
+    }
     if (status === 'done' && task.status !== 'done') {
       const answer = await ctx.app.gate.validate(task.key, ctx.person.accountId);
       if (!answer.result) {
@@ -560,12 +586,6 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     else if (has(ctx.args, 'closed')) keys = byStatus('done');
     else if (has(ctx.args, 'in-progress')) keys = byStatus('in-progress');
     else if (keys.length === 0) throw new UsageError('Give one or more task keys, or --all, --closed or --in-progress.');
-    const runAudit = has(ctx.args, 'audit');
-    const verifyGit = has(ctx.args, 'verify-git');
-    const trustedKeys = loadExternalTrustedKeys(ctx);
-    if ((runAudit || verifyGit || trustedKeys) && keys.length === 0) {
-      throw new UsageError('No tasks selected for verification. Name the task keys to check.');
-    }
     const results = [];
     for (const key of keys) {
       if (!ctx.app.tasks.get(key)) throw new PodError('not_found', `There is no task ${key}.`);
@@ -581,21 +601,8 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
         waitsForReview: view.summary.submitted,
       });
     }
-    let integrityErrors: AuditFinding[] = [];
-    if (keys.length > 0 && (runAudit || verifyGit || trustedKeys)) {
-      const report = await auditLocalStore(ctx.app, {
-        keys: has(ctx.args, 'all') ? undefined : keys,
-        cwd: ctx.io.cwd,
-        trustedKeys,
-        strictGit: verifyGit,
-      });
-      integrityErrors = report.findings.filter((f) => {
-        if (f.severity !== 'error') return false;
-        if (f.code.startsWith('signature.')) return Boolean(trustedKeys);
-        if (f.code.startsWith('git.')) return verifyGit;
-        if (f.code.startsWith('store.') || f.code.startsWith('task.')) return runAudit || Boolean(trustedKeys);
-        return false;
-      });
+    const integrityErrors = await gateErrors(ctx, keys, has(ctx.args, 'all'));
+    if (integrityErrors.length) {
       for (const result of results) {
         const taskErrors = integrityErrors.filter((f) => f.issueKey?.toUpperCase() === result.key.toUpperCase());
         if (taskErrors.length > 0) {

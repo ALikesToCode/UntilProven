@@ -47,7 +47,9 @@ Review and verify evidence (a person or pipeline)
   reject EVIDENCE_ID --reason "<why>" [--sign-key PATH]
 
 Hold the gate and audit
-  move KEY todo|in-progress|done    Change the status. Done is refused without proof
+  move KEY todo|in-progress|done    Change the status under the project's gate policy
+  move KEY done [--audit] [--verify-git] [--trusted-keys PATH]
+                                    Run the requested checks before closing
   gate KEY... | --all | --closed | --in-progress [--audit] [--verify-git] [--trusted-keys PATH]
                                     Exit 0 when proven, 1 when not, 2 on an error
   gate ... --hook                   Exit 2 for missing evidence or failed integrity checks.

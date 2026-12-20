@@ -81,7 +81,8 @@ If you commit `.untilproven/` with the code, a pull request shows who accepted w
 | `untilproven accept EVIDENCE_ID [--sign-key PATH]` | Accepts one piece, optionally signing the verdict |
 | `untilproven reject EVIDENCE_ID --reason "One test is not the suite." [--sign-key PATH]` | Rejects one piece. A rejection needs a reason |
 | `untilproven attest POD-1 CRITERION_ID "I read the notes and the export is listed." [--sign-key PATH]` | Gives your word for a criterion. It proves the criterion when you are not the assignee |
-| `untilproven move POD-1 done` | Closes the task. The command refuses while a criterion is unproven |
+| `untilproven move POD-1 done` | Closes the task under the project's gate policy |
+| `untilproven move POD-1 done --audit` | Checks the task file and proof history before changing the status |
 | `untilproven settings POD --gate off` | Changes what the project enforces. Also `--independent on\|off`, `--require-contract on\|off`, `--pipeline-only on\|off`, `--pipeline-proves on\|off` |
 | `untilproven audit [KEY...] [--base REF] [--verify-git] [--trusted-keys PATH]` | Audits store integrity, task criteria drift, git commits, and trusted signatures |
 | `untilproven meter POD` | Whether the project is climbing, busy or stalled |
@@ -126,7 +127,7 @@ Both `--audit` and `--trusted-keys` block a task if a requirement in the file ha
 
 If the gate reports `task.criteria_drift`, check the file first. Restore accidental edits. For an intended change, run `untilproven show POD-1` and copy the old criterion ID. Use `criterion` with the new wording and `--replace ID`, or `--retire ID` if the requirement no longer applies. Add new requirements with `criterion` alone. Review fresh evidence and run the gate again.
 
-Any of these options makes an empty selection an error. `UNTILPROVEN_TRUSTED_KEYS` can supply the keyring path. `show` displays the recorded decisions and signature labels. Use the gate above to verify them.
+Any of these options makes an empty selection an error. You can pass the same three options to `move POD-1 done` to check before closing. A failed check leaves the status unchanged. `UNTILPROVEN_TRUSTED_KEYS` supplies the keyring path for the gate, audit and move to done. It still lets you reopen a task that needs another review. `show` displays the recorded decisions and signature labels.
 
 **In an agent harness.** The default `--hook` exits with 2 and lists missing evidence on stderr. It lets the agent stop when only a person's review or attestation remains. An explicit integrity check that fails also returns 2. Use the ordinary gate without `--hook` for release decisions. A Claude Code Stop hook in `.claude/settings.json` can ask about work in progress.
 
