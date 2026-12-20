@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync, rmdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../core/settings';
 import { Criterion, Evidence, ProjectSettings, ProofSummary, Verdict } from '../core/types';
 import { ContractBundle, ContractRow, ContractStore, ContractSummaryRow, EventCount, EventRow, PipelineKey, SampleMarker } from '../store/types';
@@ -39,6 +40,13 @@ export interface State {
   pipelineKeys?: Record<string, PipelineKey>;
   /** Ed25519 signatures keyed by verdict id. Absent when no verdict has been signed. */
   signatures?: Record<string, VerdictSignature>;
+}
+
+interface VerificationInput {
+  projectId: string;
+  bundle: ContractBundle;
+  settings: ProjectSettings;
+  keyHash?: string;
 }
 
 const empty = (): State => ({
@@ -167,7 +175,10 @@ export class FileStore implements ContractStore {
   }
 
   async getBundle(issueId: string): Promise<ContractBundle> {
-    const state = this.read();
+    return this.bundleFrom(this.read(), issueId);
+  }
+
+  private bundleFrom(state: State, issueId: string): ContractBundle {
     const contract = state.contracts.find((c) => c.issueId === issueId) ?? null;
     if (!contract) return { contract: null, criteria: [], evidence: [], verdicts: [] };
     return {
@@ -176,6 +187,30 @@ export class FileStore implements ContractStore {
       evidence: state.evidence.filter((e) => e.issueId === issueId),
       verdicts: state.verdicts.filter((v) => v.issueId === issueId),
     };
+  }
+
+  /** Ignore other tasks and the key's usage timestamp so independent runs may finish concurrently. */
+  verificationInput(issueId: string, projectId: string, state = this.read()): VerificationInput {
+    return {
+      projectId,
+      bundle: this.bundleFrom(state, issueId),
+      settings: normalizeSettings(state.settings[projectId] ?? DEFAULT_SETTINGS),
+      keyHash: state.pipelineKeys?.[projectId]?.hash,
+    };
+  }
+
+  /** Check and append under one lock. A signer failure must leave no partial receipt. */
+  recordVerification(input: VerificationInput, evidence: Evidence, verdicts: Verdict[], events: EventRow[]): void {
+    this.change((state) => {
+      if (!isDeepStrictEqual(input, this.verificationInput(evidence.issueId, input.projectId, state))) {
+        throw new StoreError('The contract, proof history, settings or pipeline key changed during verification. Run the check again.');
+      }
+      state.evidence.push(evidence);
+      const key = state.pipelineKeys?.[input.projectId];
+      if (evidence.channel === 'ci' && key) key.lastUsedAt = evidence.createdAt;
+      for (const verdict of verdicts) this.appendVerdict(state, verdict);
+      state.events.push(...events);
+    });
   }
 
   async createContract(row: ContractRow): Promise<boolean> {
@@ -205,19 +240,20 @@ export class FileStore implements ContractStore {
   }
 
   async insertVerdict(verdict: Verdict): Promise<void> {
-    this.change((state) => {
-      if (this.sign) {
-        const criterion = state.criteria.find((c) => c.id === verdict.criterionId && c.issueId === verdict.issueId);
-        const evidence = state.evidence.find((e) => e.id === verdict.evidenceId && e.issueId === verdict.issueId);
-        if (!criterion || !evidence || evidence.criterionId !== criterion.id) {
-          throw new StoreError('Cannot sign a verdict without its matching criterion and evidence.');
-        }
-        // A concurrent writer must never supply a verdict for this command to sign.
-        const requirements = state.criteria.filter((c) => c.issueId === verdict.issueId);
-        (state.signatures ??= {})[verdict.id] = this.sign(criterion, evidence, verdict, requirements);
+    this.change((state) => this.appendVerdict(state, verdict));
+  }
+
+  private appendVerdict(state: State, verdict: Verdict): void {
+    if (this.sign) {
+      const criterion = state.criteria.find((c) => c.id === verdict.criterionId && c.issueId === verdict.issueId);
+      const evidence = state.evidence.find((e) => e.id === verdict.evidenceId && e.issueId === verdict.issueId);
+      if (!criterion || !evidence || evidence.criterionId !== criterion.id) {
+        throw new StoreError('Cannot sign a verdict without its matching criterion and evidence.');
       }
-      state.verdicts.push(verdict);
-    });
+      const requirements = state.criteria.filter((c) => c.issueId === verdict.issueId);
+      (state.signatures ??= {})[verdict.id] = this.sign(criterion, evidence, verdict, requirements);
+    }
+    state.verdicts.push(verdict);
   }
 
   async insertEvent(event: EventRow): Promise<void> {

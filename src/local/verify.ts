@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { checksPassed, runChecks, sanitizeDetails } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
@@ -8,7 +9,7 @@ import { failedNote, highestPassed, latestVerdict, pipelineCommit, pipelineFailu
 import { projectOfKey } from '../core/receipt';
 import { Criterion, Evidence, EvidenceDetails, Verdict } from '../core/types';
 import { IssueInfo } from '../jira/gateway';
-import { ContractBundle } from '../store/types';
+import { ContractBundle, EventRow } from '../store/types';
 import { LocalApp } from './app';
 import { GitRepoState, inspectRepo, workingTreeDigest } from './git';
 import { parseTestCounts } from './test-counts';
@@ -87,12 +88,11 @@ function resolveKind(criterion: Criterion, requested?: 'test_run' | 'build'): 't
   return 'build';
 }
 
-async function verifyPipelineKey(app: LocalApp, projectId: string, rawKey: string): Promise<boolean> {
+function verifyPipelineKey(storedHash: string | undefined, projectId: string, rawKey: string): boolean {
   const trimmed = rawKey.trim();
   const keyProject = projectOfKey(trimmed);
-  const stored = await app.store.getPipelineKey(projectId);
-  const matched = sameHash(hashOf(trimmed), stored?.hash ?? hashOf(''));
-  return Boolean(stored && keyProject === projectId && matched);
+  const matched = sameHash(hashOf(trimmed), storedHash ?? hashOf(''));
+  return Boolean(storedHash && keyProject === projectId && matched);
 }
 
 /**
@@ -106,7 +106,8 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
   const now = options.now ?? (() => Date.now());
   const issue = await app.work.getIssue(options.issueKey);
   if (!issue) throw new PodError('not_found', `There is no task ${options.issueKey}.`);
-  const before = await app.store.getBundle(issue.id);
+  const input = app.store.verificationInput(issue.id, issue.projectId);
+  const { bundle: before, settings } = input;
   if (!before.contract) throw new PodError('invalid', `${issue.key} has no done contract yet, so there is nothing to verify.`);
   const criterion = before.criteria.find((c) => c.id === options.criterionId);
   if (!criterion) throw new PodError('not_found', "That criterion is not part of this task's contract.");
@@ -114,7 +115,7 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
 
   let authenticatedPipeline = false;
   if (options.pipelineKey && options.pipelineKey.trim()) {
-    authenticatedPipeline = await verifyPipelineKey(app, issue.projectId, options.pipelineKey);
+    authenticatedPipeline = verifyPipelineKey(input.keyHash, issue.projectId, options.pipelineKey);
     if (!authenticatedPipeline) {
       throw new PodError('forbidden', 'The pipeline key is not valid for this project.');
     }
@@ -196,7 +197,6 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     summary = `${authenticatedPipeline ? 'Pipeline' : 'Local'} build on ${short}: ${status}, exit ${exitCode}`;
   }
 
-  const settings = await app.store.getSettings(issue.projectId);
   const previousPassed = kind === 'test_run' ? highestPassed(before.evidence, criterion.id, authenticatedPipeline ? ['ci'] : undefined) : null;
   const checks = runChecks({
     requiredKind: criterion.requiredKind,
@@ -239,9 +239,7 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     checksPassed: passedAll,
     createdAt: at,
   };
-  await app.store.insertEvidence(evidence);
-  if (authenticatedPipeline) await app.store.markPipelineKeyUsed(issue.projectId, at);
-  await app.store.insertEvent({
+  const submitted: EventRow = {
     id: newId(at),
     projectId: issue.projectId,
     issueId: issue.id,
@@ -258,54 +256,17 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
       ...(commit ? { commit } : {}),
       dirtyTree,
     },
-  });
+  };
 
-  let verdict: Verdict | null = null;
-  if (!evidence.checksPassed) {
-    if (authenticatedPipeline) {
-      await turnAwayContradictedClaims(app, issue, criterion, evidence, before, now);
-    }
-  } else if (authenticatedPipeline) {
-    if (countDropped && previousPassed !== null) {
-      await holdEarlierCiRuns(app, issue, criterion, evidence, before, previousPassed, now);
-    }
-    if (settings.pipelineProves && !countDropped && !dirtyTree) {
-      const verdictAt = now();
-      verdict = {
-        id: newId(verdictAt),
-        evidenceId: evidence.id,
-        criterionId: criterion.id,
-        issueId: issue.id,
-        decision: 'accepted',
-        reason: commit
-          ? `Verified by authenticated pipeline execution on commit ${commit.slice(0, 7)}.`
-          : 'Verified by authenticated pipeline execution.',
-        channel: 'ci',
-        actorAccountId: null,
-        independent: true,
-        createdAt: verdictAt,
-      };
-      await app.store.insertVerdict(verdict);
-      await app.store.insertEvent({
-        id: newId(verdictAt),
-        projectId: issue.projectId,
-        issueId: issue.id,
-        type: 'verdict.recorded',
-        at: verdictAt,
-        actorAccountId: null,
-        channel: 'ci',
-        data: {
-          evidenceId: evidence.id,
-          criterionId: criterion.id,
-          text: criterion.text,
-          decision: 'accepted',
-          by: 'ci',
-          independent: true,
-          reason: verdict.reason,
-        },
-      });
-    }
+  const decisions = authenticatedPipeline
+    ? pipelineDecisions(evidence, before, settings.pipelineProves && !dirtyTree, countDropped ? previousPassed : null, now)
+    : [];
+  const verdict = decisions.find((decision) => decision.evidenceId === evidence.id) ?? null;
+  const events = decisions.map((decision) => verdictEvent(issue.projectId, criterion, decision));
+  if (!isDeepStrictEqual(issue, await app.work.getIssue(issue.key))) {
+    throw new PodError('invalid', 'The task changed during verification. Review the requirements and run the check again.');
   }
+  app.store.recordVerification(input, evidence, decisions, [submitted, ...events]);
 
   await settleAfterVerify(app, issue, before, authenticatedPipeline ? (commit ?? null) : null, settings.requireIndependent, now);
   return {
@@ -320,104 +281,73 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
   };
 }
 
-async function holdEarlierCiRuns(
-  app: LocalApp,
-  issue: IssueInfo,
-  criterion: Criterion,
-  rerun: Evidence,
+function pipelineDecisions(
+  run: Evidence,
   before: ContractBundle,
-  previousPassed: number,
+  mayApprove: boolean,
+  droppedFrom: number | null,
   now: () => number,
-): Promise<void> {
-  const commit = rerun.details.commit;
-  if (!commit) return;
-  for (const earlier of before.evidence) {
-    if (earlier.criterionId !== criterion.id || earlier.channel !== 'ci' || earlier.kind !== rerun.kind) continue;
-    if (!earlier.details.commit || !sameCommit(earlier.details.commit, commit)) continue;
-    const standing = latestVerdict(earlier.id, before.verdicts);
-    if (standing?.decision !== 'accepted' || standing.channel !== 'ci') continue;
+): Verdict[] {
+  const commit = run.details.commit;
+  function decide(item: Evidence, decision: Verdict['decision'], channel: 'ci' | 'check', reason: string): Verdict {
     const at = now();
-    const reason = `A rerun of the same commit (${commit.slice(0, 7)}) passed fewer tests (${rerun.details.passed} instead of ${previousPassed}), so this result waits for a person to review the rerun.`;
-    await app.store.insertVerdict({
+    return {
       id: newId(at),
-      evidenceId: earlier.id,
-      criterionId: criterion.id,
-      issueId: issue.id,
-      decision: 'rejected',
+      evidenceId: item.id,
+      criterionId: item.criterionId,
+      issueId: item.issueId,
+      decision,
       reason,
-      channel: 'ci',
+      channel,
       actorAccountId: null,
       independent: true,
       createdAt: at,
-    });
-    await app.store.insertEvent({
-      id: newId(at),
-      projectId: issue.projectId,
-      issueId: issue.id,
-      type: 'verdict.recorded',
-      at,
-      actorAccountId: null,
-      channel: 'ci',
-      data: {
-        evidenceId: earlier.id,
-        criterionId: criterion.id,
-        text: criterion.text,
-        decision: 'rejected',
-        by: 'ci',
-        independent: true,
-        reason,
-      },
-    });
+    };
   }
+  if (run.checksPassed && droppedFrom === null) {
+    const reason = commit
+      ? `Verified by authenticated pipeline execution on commit ${commit.slice(0, 7)}.`
+      : 'Verified by authenticated pipeline execution.';
+    return mayApprove ? [decide(run, 'accepted', 'ci', reason)] : [];
+  }
+  if (!commit) return [];
+  const decisions: Verdict[] = [];
+  for (const prior of before.evidence) {
+    if (prior.criterionId !== run.criterionId || prior.kind !== run.kind) continue;
+    if (!prior.details.commit || !sameCommit(prior.details.commit, commit)) continue;
+    const standing = latestVerdict(prior.id, before.verdicts);
+    if (run.checksPassed) {
+      if (prior.channel !== 'ci' || standing?.decision !== 'accepted' || standing.channel !== 'ci') continue;
+      const reason = `A rerun of the same commit (${commit.slice(0, 7)}) passed fewer tests (${run.details.passed} instead of ${droppedFrom}), so this result waits for a person to review the rerun.`;
+      decisions.push(decide(prior, 'rejected', 'ci', reason));
+    } else {
+      if (prior.channel === 'ci' || !prior.checksPassed || standing?.decision === 'rejected') continue;
+      const reason = `Independent verification on commit ${commit.slice(0, 7)} failed: ${failedNote(run)}`;
+      decisions.push(decide(prior, 'rejected', 'check', reason));
+    }
+  }
+  return decisions;
 }
 
-async function turnAwayContradictedClaims(
-  app: LocalApp,
-  issue: IssueInfo,
-  criterion: Criterion,
-  failing: Evidence,
-  before: ContractBundle,
-  now: () => number,
-): Promise<void> {
-  const commit = failing.details.commit;
-  if (!commit) return;
-  for (const claim of before.evidence) {
-    if (claim.criterionId !== criterion.id || claim.channel === 'ci' || claim.kind !== failing.kind || !claim.checksPassed) continue;
-    if (!claim.details.commit || !sameCommit(claim.details.commit, commit)) continue;
-    if (latestVerdict(claim.id, before.verdicts)?.decision === 'rejected') continue;
-    const at = now();
-    const reason = `Independent verification on commit ${commit.slice(0, 7)} failed: ${failedNote(failing)}`;
-    await app.store.insertVerdict({
-      id: newId(at),
-      evidenceId: claim.id,
+function verdictEvent(projectId: string, criterion: Criterion, verdict: Verdict): EventRow {
+  return {
+    id: newId(verdict.createdAt),
+    projectId,
+    issueId: verdict.issueId,
+    type: 'verdict.recorded',
+    at: verdict.createdAt,
+    actorAccountId: null,
+    channel: 'ci',
+    data: {
+      evidenceId: verdict.evidenceId,
       criterionId: criterion.id,
-      issueId: issue.id,
-      decision: 'rejected',
-      reason,
-      channel: 'check',
-      actorAccountId: null,
+      text: criterion.text,
+      decision: verdict.decision,
+      by: verdict.channel,
       independent: true,
-      createdAt: at,
-    });
-    await app.store.insertEvent({
-      id: newId(at),
-      projectId: issue.projectId,
-      issueId: issue.id,
-      type: 'verdict.recorded',
-      at,
-      actorAccountId: null,
-      channel: 'ci',
-      data: {
-        evidenceId: claim.id,
-        criterionId: criterion.id,
-        text: criterion.text,
-        decision: 'rejected',
-        by: 'check',
-        independent: true,
-        reason,
-      },
-    });
-  }
+      reason: verdict.reason,
+    },
+  };
 }
 
 async function settleAfterVerify(

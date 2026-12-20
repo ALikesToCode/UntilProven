@@ -10,7 +10,7 @@ import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { State } from '../src/local/file-store';
 import { diffFromBase, inspectRepo } from '../src/local/git';
 import { handleMessage } from '../src/local/mcp-server';
-import { sanitizedChildEnv } from '../src/local/verify';
+import { runLocalVerification, sanitizedChildEnv } from '../src/local/verify';
 import { AgentService } from '../src/services/agent';
 import { Caller, ContractService } from '../src/services/contracts';
 import { GraphService } from '../src/services/graph';
@@ -198,6 +198,54 @@ describe('local verification privacy, authority separation, git checks, and sign
     const shown = JSON.parse((await cli(['show', 'POD-1', '--json'])).out) as { criteria: Array<{ id: string }> };
     return { criterionId: shown.criteria[0]!.id, head: git(workDir, 'rev-parse', 'HEAD') };
   }
+
+  it.each([
+    ['criterion', "state.criteria[0].text = 'Changed during the check'"],
+    ['settings', 'state.settings[state.contracts[0].projectId] = { pipelineProves: false }'],
+    ['key revocation', 'state.pipelineKeys = {}'],
+    ['task description', "fs.appendFileSync('.untilproven/tasks/POD-1.md', '\\n- A new requirement\\n')"],
+  ])('discards the run after a change to the %s while verifying', async (_, change) => {
+    const { criterionId } = await setupTask();
+    const key = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const signer = join(externalDir, 'signer.key');
+    expect((await cli(['keygen', '--out', signer])).code).toBe(EXIT.ok);
+    const script = `
+      const fs = require('node:fs');
+      const path = '.untilproven/state.json';
+      const state = JSON.parse(fs.readFileSync(path, 'utf8'));
+      ${change};
+      fs.writeFileSync(path, JSON.stringify(state));
+      console.log('# pass 2\\n# fail 0');
+    `;
+    const result = await cli(['verify', 'POD-1', criterionId, '--key', key, '--sign-key', signer, '--', process.execPath, '-e', script]);
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain('changed during verification');
+    const after = openLocal(join(workDir, '.untilproven')).store.read();
+    expect(after.evidence).toEqual([]);
+    expect(after.verdicts).toEqual([]);
+    expect(after.signatures).toBeUndefined();
+    expect(after.events.some((event) => event.type === 'evidence.submitted')).toBe(false);
+  });
+
+  it('keeps a concurrent update for a different task without losing this run', async () => {
+    const { criterionId } = await setupTask();
+    expect((await cli(['new', 'Another change', '-c', 'The manual covers the new command'])).code).toBe(EXIT.ok);
+    expect((await cli(['start', 'POD-2'])).code).toBe(EXIT.ok);
+    const key = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const script = `
+      const fs = require('node:fs');
+      const path = '.untilproven/state.json';
+      const state = JSON.parse(fs.readFileSync(path, 'utf8'));
+      state.contracts.find(c => c.issueId === 'POD-2').updatedAt = 123;
+      fs.writeFileSync(path, JSON.stringify(state));
+      console.log('# pass 2\\n# fail 0');
+    `;
+    const result = await cli(['verify', 'POD-1', criterionId, '--key', key, '--', process.execPath, '-e', script]);
+    expect(result.code).toBe(EXIT.ok);
+    const after = openLocal(join(workDir, '.untilproven')).store.read();
+    expect(after.contracts.find(c => c.issueId === 'POD-2')?.updatedAt).toBe(123);
+    expect(after.verdicts.at(-1)).toMatchObject({ decision: 'accepted', issueId: 'POD-1' });
+  });
 
   it('keeps private test names, fixtures, command args and secrets out of state.json, MCP answers and child subprocess env', async () => {
     const { criterionId } = await setupTask();
@@ -513,6 +561,11 @@ describe('local verification privacy, authority separation, git checks, and sign
     });
     const review = app.contracts.recordVerdict('POD-1', { via: 'ui', accountId: 'sam' }, { evidenceId, decision: 'accepted' });
     await expect(review).rejects.toThrow('Signer unavailable');
+    expect(state() === before).toBe(true);
+    await expect(runLocalVerification(app, {
+      issueKey: 'POD-1', criterionId, cwd: workDir, actorAccountId: null, pipelineKey: pipeline,
+      command: [process.execPath, '-e', "console.log('# pass 4\\n# fail 0')"],
+    })).rejects.toThrow('Signer unavailable');
     expect(state() === before).toBe(true);
   });
 

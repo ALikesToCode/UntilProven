@@ -148,7 +148,11 @@ A local pass waits for another reviewer. Exit 0 from `verify` means the evidence
 
 For pipeline results, enable `untilproven settings POD --pipeline-only on` to reject self-reported tests and builds. A project owner can create the receipt key with `untilproven pipeline-key POD create`. Store the result as `UNTILPROVEN_PIPELINE_KEY` in the trusted job. A noninteractive job using `verify` also needs `UNTILPROVEN_ALLOW_NONINTERACTIVE=1`.
 
-With a valid project key, `verify` compares Git before and after the command. A changed checkout or a drop in passing tests holds the result for review. A failed rerun on the same revision retires the earlier pipeline pass for that criterion and evidence kind. A fresh signed pass can restore proof. If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Check that the runner produced the file.
+With a valid project key, `verify` compares Git before and after the command. A changed checkout or a drop in passing tests holds the result for review. A failed rerun on the same revision retires the earlier pipeline pass for that criterion and evidence kind. A fresh signed pass can restore proof.
+
+If the task, contract, evidence, verdicts, project settings or pipeline key change during a check, `verify` discards the result. Review the changes before running the check again. Updates to other tasks can proceed.
+
+If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Check that the runner produced the file.
 
 ## Sign a review
 
