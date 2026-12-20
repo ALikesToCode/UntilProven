@@ -9,6 +9,7 @@ import {
   latestVerdict,
   pipelineCommit,
   summarize,
+  withRerunCheck,
 } from '../core/proof';
 import { NO_CRITERION } from '../services/receipts';
 import { LocalApp } from './app';
@@ -268,7 +269,7 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     const currentCommit = pipelineCommit(evidence);
 
     for (const criterion of activeCriteria) {
-      const own = evidence.filter((e) => e.criterionId === criterion.id);
+      const own = evidence.filter((e) => e.criterionId === criterion.id).map((e) => withRerunCheck(e, evidence));
 
       // Required cryptographic signatures on every active criterion under --trusted-keys.
       // Always enforces independent verdicts regardless of writable settings.requireIndependent or gateMode.

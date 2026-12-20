@@ -187,6 +187,34 @@ describe('which criterion a receipt is for', () => {
   });
 });
 
+describe('a failed rerun on the same commit', () => {
+  it('keeps the original verdict as history and requires a fresh passing result', async () => {
+    await receipts.accept(key, body({ run: 'first' }));
+    const first = (await view()).criteria[0]!.evidence[0]!;
+    expect(first.standing).toBe('accepted');
+    await receipts.accept(key, body({ passed: 42, failed: 1, run: 'second' }));
+    const criterion = (await view()).criteria[0]!;
+    expect(criterion.state).toBe('rejected');
+    const previous = criterion.evidence.find((e) => e.id === first.id)!;
+    expect(previous).toMatchObject({ standing: 'failed_checks', canAccept: false, verdict: first.verdict });
+    expect(previous.checks).toContainEqual(expect.objectContaining({ id: 'pipeline.rerun_failed', ok: false }));
+    await expect(contracts.recordVerdict('MOBL-1', ALICE, { evidenceId: first.id, decision: 'accepted' })).rejects.toThrow(/rerun/);
+    expect((await receipts.accept(key, body({ run: 'first' }))).outcome).toBe('duplicate');
+    expect((await view()).criteria[0]!.state).toBe('rejected');
+    await receipts.accept(key, body({ run: 'third' }));
+    expect((await view()).criteria[0]!.state).toBe('proven');
+  });
+
+  it('withdraws an earlier build pass without invalidating tests for the same commit', async () => {
+    await receipts.accept(key, body({}));
+    const build = (status: string) => JSON.stringify({ issue: 'MOBL-1', commit: A, status });
+    await receipts.accept(key, build('passed'));
+    expect((await view()).criteria[1]!.state).toBe('proven');
+    await receipts.accept(key, build('failed'));
+    expect((await view()).criteria.map((c) => c.state)).toEqual(['proven', 'rejected', 'unproven']);
+  });
+});
+
 describe('a claim the pipeline contradicts', () => {
   const claim = async (commit: string, passed = 43) => {
     const start = await view();
@@ -218,6 +246,10 @@ describe('a claim the pipeline contradicts', () => {
     expect((await view()).criteria[0]!.state).toBe('proven');
     await receipts.accept(key, body({ passed: 41, failed: 2 }));
     expect((await view()).criteria[0]).toMatchObject({ state: 'rejected' });
+    const evidenceId = before.criteria[0]!.evidence[0]!.id;
+    const contradicted = (await view()).criteria[0]!.evidence.find((e) => e.id === evidenceId);
+    expect(contradicted?.canAccept).toBe(false);
+    await expect(contracts.recordVerdict('MOBL-1', ALICE, { evidenceId, decision: 'accepted' })).rejects.toThrow(/pipeline.*failed/);
   });
 
   it('is left alone when it is about another commit, or about another criterion', async () => {

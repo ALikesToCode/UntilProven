@@ -4,7 +4,7 @@ import { checksPassed, runChecks, sanitizeDetails } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
 import { kindFor } from '../core/kinds';
-import { failedNote, highestPassed, latestVerdict, sameCommit, summarize } from '../core/proof';
+import { failedNote, highestPassed, latestVerdict, pipelineCommit, pipelineFailureFor, sameCommit, summarize } from '../core/proof';
 import { projectOfKey } from '../core/receipt';
 import { Criterion, Evidence, EvidenceDetails, Verdict } from '../core/types';
 import { IssueInfo } from '../jira/gateway';
@@ -297,6 +297,8 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     details,
     channel,
     pipelineOnly: settings.pipelineOnly,
+    pipelineSays: authenticatedPipeline ? null : pipelineFailureFor(before.evidence, criterion.id, kind, commit),
+    pipelineCommit: pipelineCommit(before.evidence),
     previousPassed,
   });
   if (dirtyTree) {

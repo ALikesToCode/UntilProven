@@ -97,6 +97,33 @@ export function pipelineResultFor(evidence: Evidence[], criterionId: string, kin
   return newest;
 }
 
+/** A reviewer cannot clear a failing pipeline by accepting a claim about the same run. */
+export function pipelineFailureFor(history: Evidence[], criterionId: string, kind: Evidence['kind'], commit?: string): string | null {
+  if (kind !== 'test_run' && kind !== 'build') return null;
+  const result = pipelineResultFor(history, criterionId, kind, commit);
+  return result && !result.checksPassed ? failedNote(result) : null;
+}
+
+/**
+ * Keep the original run and verdict for the audit trail. Once a rerun fails, only
+ * a fresh pass can prove the work. In particular, a signature on the old run
+ * cannot vouch for a later recovery.
+ */
+export function withRerunCheck(item: Evidence, history: Evidence[]): Evidence {
+  if (item.channel !== 'ci' || !item.checksPassed) return item;
+  const commit = item.details.commit;
+  const failedLater = history.some((run) => {
+    if (run.channel !== 'ci' || run.checksPassed || run.kind !== item.kind) return false;
+    if (run.issueId !== item.issueId || run.criterionId !== item.criterionId) return false;
+    if (run.createdAt < item.createdAt || (run.createdAt === item.createdAt && run.id <= item.id)) return false;
+    const other = run.details.commit;
+    return commit && other ? sameCommit(commit, other) : commit === other;
+  });
+  if (!failedLater) return item;
+  const note = 'A later pipeline rerun failed for this revision. A new passing run is required.';
+  return { ...item, checksPassed: false, checks: [...item.checks, { id: 'pipeline.rerun_failed', ok: false, note }] };
+}
+
 /** Why a piece of evidence failed its checks, in the words of the first check that failed. */
 export function failedNote(evidence: Pick<Evidence, 'checks' | 'summary'>): string {
   return evidence.checks.find((check) => !check.ok)?.note ?? evidence.summary;
@@ -194,7 +221,7 @@ export function criterionProof(
 ): CriterionProof {
   const current = pipelineCommit(evidence);
   const own = evidence.filter((e) => e.criterionId === criterionId);
-  const standings = own.map((e) => evidenceStanding(e, verdicts, current));
+  const standings = own.map((e) => evidenceStanding(withRerunCheck(e, own), verdicts, current));
   const base = { selfReviewed: false, needsIndependent: false, stale: false };
   if (standings.includes('accepted')) return { ...base, state: 'proven' };
   if (standings.includes('self_accepted')) {

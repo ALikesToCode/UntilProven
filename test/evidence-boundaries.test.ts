@@ -259,6 +259,33 @@ describe('local verification privacy, authority separation, git checks, and sign
     }
   });
 
+  it('never borrows a signature from a pass that a later pipeline failure invalidated', async () => {
+    const { criterionId } = await setupTask();
+    const privateKey = join(externalDir, 'pipeline.key');
+    const trusted = join(externalDir, 'reviewers.json');
+    expect((await cli(['keygen', '--out', privateKey, '--pub', trusted])).code).toBe(EXIT.ok);
+    const pipeline = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const strictGate = ['gate', 'POD-1', '--verify-git', '--audit', '--trusted-keys', trusted];
+    const verify = (pass: boolean, sign: boolean) =>
+      cli(
+        ['verify', 'POD-1', criterionId, '--', process.execPath, '-e', pass ? "console.log('# pass 4\\n# fail 0')" : 'process.exit(1)'],
+        { env: { UNTILPROVEN_PIPELINE_KEY: pipeline, UNTILPROVEN_SIGNING_KEY: sign ? privateKey : undefined } },
+      );
+    expect((await verify(true, true)).code).toBe(EXIT.ok);
+    expect((await cli(strictGate)).code).toBe(EXIT.ok);
+    expect((await verify(false, true)).code).toBe(EXIT.notProven);
+    expect((await cli(['gate', 'POD-1'])).code).toBe(EXIT.notProven);
+    expect((await cli(strictGate)).code).toBe(EXIT.notProven);
+    const local = await cli(['verify', 'POD-1', criterionId, '--', process.execPath, '-e', "console.log('# pass 4\\n# fail 0')"]);
+    expect(local.code).toBe(EXIT.notProven);
+    expect(local.out).toContain('pipeline reported on the same commit');
+    expect((await verify(true, false)).code).toBe(EXIT.ok);
+    expect((await cli(['gate', 'POD-1'])).code).toBe(EXIT.ok);
+    expect((await cli(strictGate)).code).toBe(EXIT.notProven);
+    expect((await verify(true, true)).code).toBe(EXIT.ok);
+    expect((await cli(strictGate)).code).toBe(EXIT.ok);
+  });
+
   it('prevents ordinary local verify or manual pass counts from becoming trusted CI proof, and holds dirty/mutated trees', async () => {
     const { criterionId } = await setupTask();
     const passScript = join(externalDir, 'pass.mjs');

@@ -6,15 +6,15 @@ import {
   attestationIndependent,
   criterionProof,
   evidenceStanding,
-  failedNote,
   gateDecision,
   highestPassed,
   isIndependent,
   isStale,
   latestVerdict,
   pipelineCommit,
-  pipelineResultFor,
+  pipelineFailureFor,
   summarize,
+  withRerunCheck,
 } from '../core/proof';
 import { appendAgentNote, rulesFor } from '../core/settings';
 import {
@@ -49,6 +49,7 @@ import {
 export const MAX_CRITERIA = 40;
 export const MAX_EVIDENCE_PER_CRITERION = 50;
 const HISTORY_LIMIT = 100;
+const FAILED_PIPELINE = 'The pipeline failed on this commit. Wait for a passing rerun before accepting this evidence.';
 const ISSUE_REF = /^(?:\d{1,18}|[A-Za-z][A-Za-z0-9_]{0,63}-\d{1,12})$/;
 
 /** Who is calling, and how the call reached the app. */
@@ -244,7 +245,6 @@ export class ContractService {
     const otherUrls = bundle.evidence.flatMap((e) => (e.criterionId !== criterion.id && e.url ? [e.url] : []));
     // The pipeline's word on a commit stands against anyone else's word on the same commit.
     const currentCommit = pipelineCommit(bundle.evidence);
-    const reported = kind === 'test_run' || kind === 'build' ? pipelineResultFor(bundle.evidence, criterion.id, kind, details.commit) : null;
     const previousPassed = kind === 'test_run' ? highestPassed(bundle.evidence, criterion.id) : null;
     const checks = runChecks({
       requiredKind: criterion.requiredKind,
@@ -255,7 +255,7 @@ export class ContractService {
       channel,
       otherUrls,
       pipelineOnly: session.settings.pipelineOnly,
-      pipelineSays: reported && !reported.checksPassed ? failedNote(reported) : null,
+      pipelineSays: pipelineFailureFor(bundle.evidence, criterion.id, kind, details.commit),
       previousPassed,
       pipelineCommit: currentCommit,
     });
@@ -312,10 +312,16 @@ export class ContractService {
     if (!evidence.checksPassed) {
       throw new PodError('invalid', 'This evidence failed its checks, so there is nothing to review. Submit corrected evidence instead.');
     }
+    if (!withRerunCheck(evidence, bundle.evidence).checksPassed) {
+      throw new PodError('invalid', 'A later pipeline rerun failed. Submit a fresh run before reviewing this criterion.');
+    }
     if (isStale(evidence, pipelineCommit(bundle.evidence))) {
       throw new PodError('invalid', 'This evidence is about an earlier commit, so there is nothing to review. The work needs evidence for the commit it is at now.');
     }
     const decision = toDecision(input?.decision);
+    if (decision === 'accepted' && pipelineFailureFor(bundle.evidence, criterion.id, evidence.kind, evidence.details.commit)) {
+      throw new PodError('invalid', FAILED_PIPELINE);
+    }
     const reason = squash(input?.reason);
     if (reason.length > 2000) throw new PodError('invalid', 'The reason can be 2,000 characters at most.');
     if (decision === 'rejected' && reason.length < 3) {
@@ -538,7 +544,7 @@ export function buildView(
       const evidence = bundle.evidence
         .filter((e) => e.criterionId === criterion.id)
         .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
-        .map((e) => toEvidenceView(e, bundle.verdicts, settings, caller, mayReview, commit));
+        .map((e) => toEvidenceView(withRerunCheck(e, bundle.evidence), bundle, settings, caller, mayReview, commit));
       return {
         id: criterion.id,
         text: criterion.text,
@@ -619,17 +625,18 @@ function uncheckedView(events: EventRow[], now: number): ContractView['unchecked
 
 function toEvidenceView(
   evidence: Evidence,
-  verdicts: Verdict[],
+  bundle: ContractBundle,
   settings: ProjectSettings,
   caller: Caller,
   mayReview: boolean,
   commit: string | null,
 ): EvidenceView {
-  const standing = evidenceStanding(evidence, verdicts, commit);
-  const verdict = latestVerdict(evidence.id, verdicts);
+  const standing = evidenceStanding(evidence, bundle.verdicts, commit);
+  const verdict = latestVerdict(evidence.id, bundle.verdicts);
   const channel: VerdictChannel = caller.via === 'verifier' ? 'verifier' : 'ui';
   const independent = isIndependent(evidence, { channel, actorAccountId: caller.accountId });
   const open = standing === 'pending' || standing === 'rejected' || standing === 'self_accepted';
+  const blocked = mayReview && open && pipelineFailureFor(bundle.evidence, evidence.criterionId, evidence.kind, evidence.details.commit);
   // A self-review that already stands gains nothing from being repeated.
   const allowed = independent || (!settings.requireIndependent && standing !== 'self_accepted');
   return {
@@ -656,10 +663,11 @@ function toEvidenceView(
         }
       : null,
     createdAt: evidence.createdAt,
-    canAccept: mayReview && open && allowed,
+    canAccept: mayReview && open && allowed && !blocked,
     canReject: mayReview && (standing === 'pending' || standing === 'accepted' || standing === 'self_accepted'),
-    acceptBlocked:
-      mayReview && open && !independent && settings.requireIndependent
+    acceptBlocked: blocked
+      ? FAILED_PIPELINE
+      : mayReview && open && !independent && settings.requireIndependent
         ? "You added this evidence, so someone else has to accept it. A project admin can turn that rule off for a team of one, in the project's UntilProven settings."
         : null,
   };
