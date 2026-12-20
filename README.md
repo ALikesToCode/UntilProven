@@ -60,7 +60,13 @@ To keep Claude Code from stopping while a criterion has no evidence, add a Stop 
 }
 ```
 
-In a pipeline, `untilproven gate --closed` fails the build when a task was closed without proof. [docs/local.md](docs/local.md) has every command, and what the command line cannot promise. Nobody has measured yet whether the Stop hook cuts false dones; [Earlier work](#earlier-work) says why to doubt it until someone does.
+For a release, name the expected task and verify its approvals against a keyring the agent cannot edit.
+
+```sh
+untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilproven/reviewers.json"
+```
+
+An agent with shell access under your account can read your files, including hidden tests and private keys. Run private checks in a separate environment. The [local guide](docs/local.md#what-an-agent-can-read) shows how to run a check, sign a review and keep those permissions separate.
 
 ## In Jira
 
@@ -279,12 +285,9 @@ The [demo](src/local/demo.ts) calls the same functions as the Jira app. The buil
 
 The core and the two adapters share one folder tree and one package. [docs/design.md](docs/design.md) has the rules of proof and the decisions behind them.
 
-## Planned, not built yet
+## What remains unmeasured
 
-Nothing in this list exists today.
-
-- **Verdicts signed by the reviewer.** The local adapter cannot tell a person from an agent that runs commands as that person. [docs/local.md](docs/local.md) lists what it cannot promise.
-- **A measurement someone else has repeated.** [benchmark/](benchmark/REPORT.md) and [control-eval/](control-eval/README.md) hold first measurements by the author. They were run before the pipeline results existed and have not been run again with them.
+The [benchmark](benchmark/REPORT.md) and [control evaluation](control-eval/README.md) predate pipeline results. Nobody has repeated them independently or measured how the new checks affect false claims.
 
 ## Earlier work
 
@@ -310,9 +313,9 @@ UntilProven was not the first project to treat an agent's "done" as a claim that
 
 **What the earlier work does that UntilProven does not.**
 
-- **Evidence is bound to a commit only through the pipeline.** When a project's pipeline reports its results, proof of an earlier commit stops counting. Without a pipeline key, evidence is what its submitter says, and it does not go stale. UntilProven does not sign evidence, does not hash the source tree and does not run the tests itself. Proof-or-Stop does all three, and Truthgate shows how an agent can pass tests without doing the work.
+- **The local check depends on who controls the tests.** `untilproven verify` runs the chosen command. Reviewers can sign verdicts and check the cited commit against Git. The CLI compares snapshots before and after a run. It cannot tell whether a passing suite covers the intended behavior. Truthgate shows why that matters.
 - **The measurements are small and not flattering.** [benchmark/](benchmark/REPORT.md) has 150 runs on 30 small tasks, and [control-eval/](control-eval/README.md) has 140. Both were run by the author on one machine before the pipeline results existed, and neither has been repeated by anyone else. Proof-or-Stop, Truthgate and the harness study report larger studies.
-- **The Stop hook is untested.** `untilproven gate --hook` holds an agent from a recorded state, not by asking it again as overclaim's hook does. Nobody has measured whether that works better, and overclaim's result is a reason to doubt it until someone does.
+- **The Stop hook's effect is unmeasured.** `untilproven gate --hook` reads the recorded evidence. Overclaim's hook asks the agent again. Nobody has measured which approach prevents more false claims here.
 
 ## Development
 
