@@ -260,6 +260,20 @@ describe('local verification privacy, authority separation, git checks, and sign
     }
   });
 
+  it('keeps a failed suite in the result even when a noisy wrapper exits zero', async () => {
+    const { criterionId } = await setupTask();
+    const pipeline = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const script = "console.log('Test Suites: 1 failed'); console.log('PRIVATE_LOG'.repeat(800)); console.log('Tests: 7 passed')";
+    const result = await cli(['verify', 'POD-1', criterionId, '--', process.execPath, '-e', script], {
+      env: { UNTILPROVEN_PIPELINE_KEY: pipeline },
+    });
+    expect(result.code).toBe(EXIT.notProven);
+    expect((await cli(['gate', 'POD-1', '--verify-git'])).code).toBe(EXIT.notProven);
+    const state = readFileSync(join(workDir, '.untilproven', 'state.json'), 'utf8');
+    expect(state).toContain('verify.runner_failed');
+    expect(state + result.out + result.err).not.toContain('PRIVATE_LOG');
+  });
+
   it('never borrows a signature from a pass that a later pipeline failure invalidated', async () => {
     const { criterionId } = await setupTask();
     const privateKey = join(externalDir, 'pipeline.key');

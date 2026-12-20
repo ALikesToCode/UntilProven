@@ -11,6 +11,7 @@ import { IssueInfo } from '../jira/gateway';
 import { ContractBundle } from '../store/types';
 import { LocalApp } from './app';
 import { GitRepoState, inspectRepo, workingTreeDigest } from './git';
+import { parseTestCounts } from './test-counts';
 
 /**
  * Independent local command verification (`untilproven verify`).
@@ -27,12 +28,6 @@ import { GitRepoState, inspectRepo, workingTreeDigest } from './git';
  *    is enabled, no test-count drop occurred, and Git reported the same clean revision
  *    before and after the command.
  */
-
-export interface ParsedTestCounts {
-  passed: number;
-  failed: number;
-  skipped?: number;
-}
 
 export interface VerifyOptions {
   issueKey: string;
@@ -55,15 +50,11 @@ export interface VerifyResult {
   evidence: Evidence;
   verdict: Verdict | null;
   exitCode: number;
-  /** Kept in memory for the caller; never persisted into state.json. */
-  output: string;
   repo: GitRepoState | null;
   dirtyTree: boolean;
   authenticatedPipeline: boolean;
 }
 
-const ANSI_ESCAPE = /\u001b\[[0-9;]*[a-zA-Z]/g;
-const OUTPUT_LIMIT = 4000;
 const STRIPPED_ENV = /^(?:UNTILPROVEN|POD)_/i;
 
 /**
@@ -86,95 +77,6 @@ function sameHash(a: string, b: string): boolean {
   const left = Buffer.from(a, 'utf8');
   const right = Buffer.from(b, 'utf8');
   return left.length === right.length && timingSafeEqual(left, right);
-}
-
-/**
- * Conservatively extracts test counts from common test runners (Vitest, Jest, pytest,
- * Python unittest, Node test runner, Cargo test). Returns null when output is ambiguous.
- */
-export function parseTestCounts(rawOutput: string): ParsedTestCounts | null {
-  const output = rawOutput.replace(ANSI_ESCAPE, '');
-
-  const nodePass = /^# pass (\d+)$/m.exec(output);
-  const nodeFail = /^# fail (\d+)$/m.exec(output);
-  if (nodePass && nodeFail) {
-    const nodeSkip = /^# skipped (\d+)$/m.exec(output);
-    return {
-      passed: Number(nodePass[1]),
-      failed: Number(nodeFail[1]),
-      ...(nodeSkip && Number(nodeSkip[1]) > 0 ? { skipped: Number(nodeSkip[1]) } : {}),
-    };
-  }
-
-  const cargo = /test result: (?:ok|FAILED)\.\s+(\d+) passed;\s+(\d+) failed;\s+(\d+) ignored/i.exec(output);
-  if (cargo) {
-    const skipped = Number(cargo[3]);
-    return { passed: Number(cargo[1]), failed: Number(cargo[2]), ...(skipped > 0 ? { skipped } : {}) };
-  }
-
-  const jsSummary = /^\s*Tests:?\s+([^\n]+)$/gim;
-  let lastJsLine: string | null = null;
-  for (const match of output.matchAll(jsSummary)) lastJsLine = match[1] ?? null;
-  if (lastJsLine) {
-    const passed = /\b(\d+)\s+passed\b/i.exec(lastJsLine);
-    const failed = /\b(\d+)\s+failed\b/i.exec(lastJsLine);
-    const skipped = /\b(\d+)\s+skipped\b/i.exec(lastJsLine);
-    if (passed || failed) {
-      return {
-        passed: passed ? Number(passed[1]) : 0,
-        failed: failed ? Number(failed[1]) : 0,
-        ...(skipped && Number(skipped[1]) > 0 ? { skipped: Number(skipped[1]) } : {}),
-      };
-    }
-  }
-
-  const pytestLine = /^=+.*\b(\d+)\s+(?:passed|failed)\b.*=+$/gim;
-  let lastPytest: string | null = null;
-  for (const match of output.matchAll(pytestLine)) lastPytest = match[0];
-  const pytestPlain = /^\s*(?:\d+\s+(?:failed|passed|skipped|errors?|xfailed|xpassed)(?:,\s*)?)+in\s+[\d.]+s\b/gim;
-  if (!lastPytest) {
-    for (const match of output.matchAll(pytestPlain)) lastPytest = match[0];
-  }
-  if (lastPytest) {
-    const passed = /\b(\d+)\s+passed\b/i.exec(lastPytest);
-    const failed = /\b(\d+)\s+failed\b/i.exec(lastPytest);
-    const errors = /\b(\d+)\s+errors?\b/i.exec(lastPytest);
-    const skipped = /\b(\d+)\s+skipped\b/i.exec(lastPytest);
-    if (passed || failed || errors) {
-      return {
-        passed: passed ? Number(passed[1]) : 0,
-        failed: (failed ? Number(failed[1]) : 0) + (errors ? Number(errors[1]) : 0),
-        ...(skipped && Number(skipped[1]) > 0 ? { skipped: Number(skipped[1]) } : {}),
-      };
-    }
-  }
-
-  const unittestRan = /^Ran (\d+) tests? in [\d.]+s$/m.exec(output);
-  if (unittestRan) {
-    const total = Number(unittestRan[1]);
-    const okMatch = /^OK(?:\s*\(skipped=(\d+)\))?$/m.exec(output);
-    if (okMatch) {
-      const skipped = okMatch[1] ? Number(okMatch[1]) : 0;
-      return { passed: Math.max(0, total - skipped), failed: 0, ...(skipped > 0 ? { skipped } : {}) };
-    }
-    const failMatch = /^FAILED\s*\(([^)]+)\)$/m.exec(output);
-    if (failMatch) {
-      const inner = failMatch[1] ?? '';
-      const failures = Number(/failures=(\d+)/.exec(inner)?.[1] ?? 0);
-      const errors = Number(/errors=(\d+)/.exec(inner)?.[1] ?? 0);
-      const skipped = Number(/skipped=(\d+)/.exec(inner)?.[1] ?? 0);
-      const failed = failures + errors;
-      return { passed: Math.max(0, total - failed - skipped), failed, ...(skipped > 0 ? { skipped } : {}) };
-    }
-  }
-
-  return null;
-}
-
-function tailOutput(stdout: string, stderr: string): string {
-  const combined = [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join('\n').replace(ANSI_ESCAPE, '');
-  if (combined.length <= OUTPUT_LIMIT) return combined;
-  return `…\n${combined.slice(combined.length - (OUTPUT_LIMIT - 2))}`;
 }
 
 function resolveKind(criterion: Criterion, requested?: 'test_run' | 'build'): 'test_run' | 'build' {
@@ -245,7 +147,6 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     throw new PodError('invalid', `Could not run "${options.command[0]}": ${proc.error.message}`);
   }
   const exitCode = proc.status ?? (proc.signal ? 1 : 0);
-  const output = tailOutput(proc.stdout ?? '', proc.stderr ?? '');
 
   const repoAfter = inspectRepo(options.cwd);
   const digestAfter = repoAfter ? workingTreeDigest(repoAfter.root) : null;
@@ -259,10 +160,12 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
 
   let details: EvidenceDetails;
   let summary: string;
+  let runnerFailed = false;
   const short = commit ? commit.slice(0, 7) : 'workspace';
 
   if (kind === 'test_run') {
-    const parsed = parseTestCounts(output);
+    const parsed = parseTestCounts([proc.stdout, proc.stderr].join('\n'));
+    runnerFailed = Boolean(parsed?.runnerFailed);
     if (exitCode === 0 && !parsed) {
       throw new PodError(
         'invalid',
@@ -307,6 +210,9 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     pipelineCommit: pipelineCommit(before.evidence),
     previousPassed,
   });
+  if (runnerFailed) {
+    checks.push({ id: 'verify.runner_failed', ok: false, note: 'The runner reported a suite failure, cancellation or incomplete summary.' });
+  }
   if (dirtyTree) {
     const reason =
       headChangedDuringRun || treeChangedDuringRun
@@ -408,7 +314,6 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
     evidence,
     verdict,
     exitCode,
-    output,
     repo: repoAfter ?? repoBefore,
     dirtyTree,
     authenticatedPipeline,
