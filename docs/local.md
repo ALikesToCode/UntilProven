@@ -129,7 +129,7 @@ If the gate reports `task.criteria_drift`, check the file first. Restore acciden
 
 Any of these options makes an empty selection an error. You can pass the same three options to `move POD-1 done` to check before closing. A failed check leaves the status unchanged. `UNTILPROVEN_TRUSTED_KEYS` supplies the keyring path for the gate, audit and move to done. It still lets you reopen a task that needs another review. `show` displays the recorded decisions and signature labels.
 
-**In an agent harness.** The default `--hook` exits with 2 and lists missing evidence on stderr. It lets the agent stop when only a person's review or attestation remains. An explicit integrity check that fails also returns 2. Use the ordinary gate without `--hook` for release decisions. A Claude Code Stop hook in `.claude/settings.json` can ask about work in progress.
+**In an agent harness.** The default `--hook` exits with 2 and lists missing evidence on stderr. It lets the agent stop when only a person's review or attestation remains. An explicit integrity check that fails also returns 2. For a release decision, omit `--hook` entirely. The command rejects `--hook=false` as a usage error. A Claude Code Stop hook in `.claude/settings.json` can ask about work in progress.
 
 ```json
 {

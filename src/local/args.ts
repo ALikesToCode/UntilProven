@@ -38,6 +38,25 @@ const VALUE_FLAGS = new Set([
 ]);
 const SHORT: Record<string, string> = { c: 'criterion', h: 'help', v: 'version' };
 
+function checkGateOptions({ positional, flags, rest }: Args): void {
+  const [command, , status] = positional;
+  if (command !== 'gate' && command !== 'audit' && command !== 'move') return;
+  if (rest.length) throw new UsageError(`${command} does not take arguments after --. Put options before it.`);
+  if (command === 'move' && positional.length > 3) throw new UsageError('Use move KEY STATUS for one task at a time.');
+  const allowed = new Set(['dir', 'as', 'json', 'help', 'version']);
+  if (command !== 'move' || status === 'done') {
+    allowed.add('verify-git');
+    allowed.add('trusted-keys');
+    if (command !== 'audit') allowed.add('audit');
+  }
+  if (command === 'gate') for (const name of ['closed', 'all', 'in-progress', 'hook']) allowed.add(name);
+  if (command === 'audit') allowed.add('base');
+  for (const [name, values] of flags) {
+    if (!allowed.has(name)) throw new UsageError(`Cannot use --${name} with ${command}${command === 'move' ? ' ' + status : ''}.`);
+    if (values.length > 1) throw new UsageError(`Give --${name} only once.`);
+  }
+}
+
 export function parse(argv: string[]): Args {
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
@@ -58,13 +77,20 @@ export function parse(argv: string[]): Args {
       continue;
     }
     let value = long?.[2];
+    if (BOOLEAN_FLAGS.has(name) && value !== undefined && value !== 'true') {
+      throw new UsageError(`Use --${name} to enable it or omit the option to disable it.`);
+    }
     if (value === undefined && !BOOLEAN_FLAGS.has(name)) {
       value = argv[++i];
-      if (value === undefined) throw new UsageError(`--${name} needs a value.`);
+      if (value === undefined || value === '--' || /^--[a-z][a-z-]*(?:=|$)/.test(value)) {
+        throw new UsageError(`--${name} needs a value. Use --${name}=VALUE if the value starts with --.`);
+      }
     }
     flags.set(name, [...(flags.get(name) ?? []), value ?? 'true']);
   }
-  return { positional, flags, rest };
+  const args = { positional, flags, rest };
+  checkGateOptions(args);
+  return args;
 }
 
 export const flag = (args: Args, name: string): string | undefined => args.flags.get(name)?.at(-1);

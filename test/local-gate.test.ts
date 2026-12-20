@@ -189,6 +189,44 @@ describe('task criteria at the time of an audit', () => {
   });
 });
 
+describe('verification options', () => {
+  it('accepts explicit values that look like flags and a deliberately enabled audit', async () => {
+    await closedTask();
+    const result = await cli('gate', 'POD-1', '--as=--reviewer', '--audit=true', '--json');
+    expect(result.code, result.err).toBe(EXIT.ok);
+    expect(JSON.parse(result.out).pass).toBe(true);
+  });
+
+  it('never treats --hook=false as permission to stop while proof is missing', async () => {
+    await cli('new', 'Export');
+    await cli('criterion', 'POD-1', 'The reviewer signs off', '--needs', 'attestation');
+    expect((await cli('gate', 'POD-1')).code).toBe(EXIT.notProven);
+    expect((await cli('gate', 'POD-1', '--hook')).code).toBe(EXIT.ok);
+    const result = await cli('gate', 'POD-1', '--hook=false');
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain('--hook');
+  });
+
+  it.each([
+    ['gate', '--closed', '--as', '--audit'],
+    ['gate', '--closed', '--', '--audit'],
+    ['gate', '--all', '--base', 'unknown'],
+    ['gate', '--closed=false'],
+    ['gate', 'POD-1', '--as', 'first', '--as', 'second'],
+    ['audit', '--in-progress'],
+    ['move', 'POD-1', 'todo', '--audit'],
+    ['move', 'POD-1', 'done', '--', '--verify-git'],
+    ['move', 'POD-1', 'done', 'POD-2'],
+    ['move', 'POD-1', 'done', '--hook'],
+  ].map(args => [args.join(' '), args] as const))('rejects unused options and arguments in %s', async (_, args) => {
+    await closedTask();
+    const result = await cli(...args);
+    expect(result.code, result.out).toBe(EXIT.error);
+    expect(result.err).not.toBe('');
+    expect(result.out).toBe('');
+  });
+});
+
 describe('checks requested when closing a task', () => {
   it('refuses an edited requirement before changing status or recording a transition', async () => {
     await closedTask();
