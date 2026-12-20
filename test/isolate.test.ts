@@ -88,7 +88,11 @@ describe('offline checks of selected committed files', () => {
     const result = spawnSync('/bin/sh', [
       '-c', 'ulimit -n 64 && exec "$@"', 'check', process.execPath, '--import', loader,
       join(process.cwd(), 'src/local/cli.ts'), 'isolate', '--allow', 'src', '--', 'echo', 'synthetic-argument',
-    ], { cwd, encoding: 'utf8', timeout: 10_000 });
+    ], {
+      cwd, encoding: 'utf8', timeout: 10_000,
+      // Cold tsx cache writes can exhaust the limit before the CLI starts.
+      env: { ...process.env, TSX_DISABLE_CACHE: '1' },
+    });
     expect(result.status, result.stderr).toBe(EXIT.error);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('Cannot start Bubblewrap');
