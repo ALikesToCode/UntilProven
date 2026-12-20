@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CheckInput, checksPassed, runChecks } from '../src/core/checks';
 import { isStale } from '../src/core/proof';
 import { openLocal } from '../src/local/app';
-import { EXIT, Io, run } from '../src/local/cli';
+import { EXIT, HOOK_BLOCK, Io, run } from '../src/local/cli';
 import { State } from '../src/local/file-store';
 import { handleMessage } from '../src/local/mcp-server';
 import { sanitizedChildEnv } from '../src/local/verify';
@@ -479,6 +479,13 @@ describe('local verification privacy, authority separation, git checks, and sign
     const refusedInside = await cli(['gate', 'POD-1', '--trusted-keys', insideRing]);
     expect(refusedInside.code).toBe(EXIT.error);
     expect(refusedInside.err).toContain('Refusing --trusted-keys inside the .untilproven store folder');
+    const ringAlias = join(externalDir, 'alias.json');
+    symlinkSync(insideRing, ringAlias);
+    expect((await cli(['gate', 'POD-1', '--trusted-keys', ringAlias])).code).toBe(EXIT.error);
+    expect((await cli(['gate', 'POD-1', '--trusted-keys='])).code).toBe(EXIT.error);
+    expect((await cli(['gate', 'POD-1'], { env: { UNTILPROVEN_TRUSTED_KEYS: '  ' } })).code).toBe(EXIT.error);
+    expect((await cli(['gate', '--closed', '--trusted-keys', pubRing])).code).toBe(EXIT.error);
+    expect((await cli(['gate', 'POD-1', '--closed', '--trusted-keys', pubRing])).code).toBe(EXIT.error);
     rmSync(insideRing);
 
     const submitted = await mcpCall('submit-evidence', {
@@ -497,6 +504,10 @@ describe('local verification privacy, authority separation, git checks, and sign
     const unsignedGate = await cli(['gate', 'POD-1', '--audit', '--verify-git', '--trusted-keys', pubRing]);
     expect(unsignedGate.code).toBe(EXIT.notProven);
     expect(unsignedGate.out).toContain('Verdict is unsigned');
+    const hook = ['gate', 'POD-1', '--hook', '--audit', '--verify-git', '--trusted-keys', pubRing];
+    const unsignedHook = await cli(hook);
+    expect(unsignedHook.code).toBe(HOOK_BLOCK);
+    expect(unsignedHook.err).toContain('Verdict is unsigned');
 
     // Re-reject then accept WITH signature -> passes strict gate
     expect((await cli(['reject', evId, '--reason', 'Needs signed verdict'])).code).toBe(EXIT.ok);
@@ -504,6 +515,12 @@ describe('local verification privacy, authority separation, git checks, and sign
     const signedGate = await cli(['gate', 'POD-1', '--audit', '--verify-git', '--trusted-keys', pubRing]);
     expect(signedGate.code).toBe(EXIT.ok);
     expect(signedGate.out).toContain('Gate: PASS');
+    expect((await cli(hook)).code).toBe(EXIT.ok);
+    writeFileSync(join(workDir, 'pending.js'), '// not part of the reviewed commit');
+    const dirtyHook = await cli(['gate', 'POD-1', '--hook', '--verify-git']);
+    expect(dirtyHook.code).toBe(HOOK_BLOCK);
+    expect(dirtyHook.err).toContain('git.dirty_tree');
+    rmSync(join(workDir, 'pending.js'));
 
     const statePath = join(workDir, '.untilproven', 'state.json');
     const validState = readFileSync(statePath, 'utf8');

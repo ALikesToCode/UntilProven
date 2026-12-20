@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PodError, errorLine } from '../core/errors';
@@ -183,17 +183,19 @@ function commandSigner(command: string, args: Args, io: Io, signed: Map<string, 
 }
 
 function loadExternalTrustedKeys(ctx: Context) {
-  const raw = (flag(ctx.args, 'trusted-keys') ?? ctx.io.env['UNTILPROVEN_TRUSTED_KEYS'] ?? '').trim();
-  if (!raw) return null;
+  const raw = (flag(ctx.args, 'trusted-keys') ?? ctx.io.env['UNTILPROVEN_TRUSTED_KEYS'])?.trim();
+  if (raw === undefined) return null;
+  if (!raw) throw new UsageError('Give a keyring with --trusted-keys PATH or unset UNTILPROVEN_TRUSTED_KEYS.');
   const resolved = resolve(ctx.io.cwd, raw);
-  if (isInsideOrEqual(resolve(ctx.app.root), resolved)) {
+  const target = realpathSync(resolved);
+  if (isInsideOrEqual(resolve(ctx.app.root), resolved) || isInsideOrEqual(realpathSync(ctx.app.root), target)) {
     throw new UsageError('Refusing --trusted-keys inside the .untilproven store folder: keep trusted public keys outside the writable store.');
   }
   const repo = inspectRepo(ctx.io.cwd);
-  if (repo && isInsideOrEqual(resolve(repo.root), resolved)) {
+  if (repo && (isInsideOrEqual(repo.root, resolved) || isInsideOrEqual(realpathSync(repo.root), target))) {
     ctx.io.err('Warning: trusted keys file is inside the git checkout. In CI, load trusted keys from outside the untrusted branch.');
   }
-  return loadTrustedKeys(resolved);
+  return loadTrustedKeys(target);
 }
 
 async function findEvidence(ctx: Context, evidenceId: string): Promise<string> {
@@ -536,6 +538,10 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
 
   async gate(ctx) {
     let keys = ctx.args.positional.slice(1);
+    const filters = ['all', 'closed', 'in-progress'].filter((filter) => has(ctx.args, filter));
+    if (filters.length > 1 || (filters.length > 0 && keys.length > 0)) {
+      throw new UsageError('Name task keys or use one of --all, --closed or --in-progress.');
+    }
     const byStatus = (status: TaskStatus) => ctx.app.tasks.all().filter((task) => task.status === status).map((task) => task.key);
     if (has(ctx.args, 'all')) keys = ctx.app.tasks.keys();
     else if (has(ctx.args, 'closed')) keys = byStatus('done');
@@ -544,6 +550,9 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     const runAudit = has(ctx.args, 'audit');
     const verifyGit = has(ctx.args, 'verify-git');
     const trustedKeys = loadExternalTrustedKeys(ctx);
+    if (trustedKeys && keys.length === 0) {
+      throw new UsageError('No tasks selected for signature verification. Name the task keys to check.');
+    }
     if (verifyGit && !inspectRepo(ctx.io.cwd)) {
       throw new UsageError('--verify-git requires running inside a git repository.');
     }
@@ -562,8 +571,6 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
         waitsForReview: view.summary.submitted,
       });
     }
-    if (has(ctx.args, 'hook')) return hookAnswer(ctx, results.filter((r) => !r.pass));
-
     let integrityErrors: AuditFinding[] = [];
     if (keys.length > 0 && (runAudit || verifyGit || trustedKeys)) {
       const report = await auditLocalStore(ctx.app, {
@@ -576,7 +583,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
         if (f.severity !== 'error') return false;
         if (f.code.startsWith('signature.')) return Boolean(trustedKeys);
         if (f.code.startsWith('git.')) return verifyGit;
-        if (f.code.startsWith('store.')) return runAudit || Boolean(trustedKeys);
+        if (f.code.startsWith('store.') || f.code.startsWith('task.')) return runAudit || Boolean(trustedKeys);
         return false;
       });
       for (const result of results) {
@@ -589,6 +596,11 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     }
 
     const failed = results.filter((r) => !r.pass);
+    if (has(ctx.args, 'hook')) {
+      if (integrityErrors.length === 0) return hookAnswer(ctx, failed);
+      for (const finding of integrityErrors) ctx.io.err(`UntilProven [${finding.code}] ${finding.message}`);
+      return HOOK_BLOCK;
+    }
     const pass = failed.length === 0 && integrityErrors.length === 0;
     print(ctx, { pass, results, ...(integrityErrors.length > 0 ? { integrityErrors } : {}) }, [
       ...results.map((r) => `${r.pass ? 'PASS' : 'NO  '}  ${r.key}  ${r.reason}`),

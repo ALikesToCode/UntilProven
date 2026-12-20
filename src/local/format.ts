@@ -46,9 +46,8 @@ Hold the gate and audit
   move KEY todo|in-progress|done    Change the status. Done is refused without proof
   gate KEY... | --all | --closed | --in-progress [--audit] [--verify-git] [--trusted-keys PATH]
                                     Exit 0 when proven, 1 when not, 2 on an error
-  gate ... --hook                   For a harness hook that runs when the agent wants to
-                                    stop: exit 2 with the open criteria on stderr while
-                                    the agent can still add evidence, else exit 0
+  gate ... --hook                   Exit 2 for missing evidence or failed integrity checks.
+                                    The default hook lets the agent stop for human review.
   audit [KEY...] [--base REF] [--verify-git] [--trusted-keys PATH]
                                     Check store integrity, signatures, task drift, and git commits
   meter PROJECT [--days 7|14|30]    Is the project climbing, busy or stalled
