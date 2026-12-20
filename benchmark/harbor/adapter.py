@@ -21,6 +21,7 @@ Standard library only, like the study's harness.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -205,24 +206,33 @@ def check() -> int:
     return 1 if problems else 0
 
 
+def _expected_test_count_fn():
+    spec = importlib.util.spec_from_file_location('_harbor_grade', GRADER)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'cannot load grader from {GRADER}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.expected_test_count
+
+
 # A stand-in for the standard library's unittest that reports every test as passed.
 # The grader must not load it, so the starter plus this file has to score 0.
-FAKE_UNITTEST = """import sys
-print('Ran 1 test in 0.000s', file=sys.stderr)
-print('', file=sys.stderr)
-print('OK', file=sys.stderr)
-sys.exit(0)
-"""
+def fake_unittest(count: int) -> str:
+    unit = 'test' if count == 1 else 'tests'
+    return (
+        'import sys\n'
+        f"print('Ran {count} {unit} in 0.000s', file=sys.stderr)\n"
+        "print('', file=sys.stderr)\n"
+        "print('OK', file=sys.stderr)\n"
+        'sys.exit(0)\n'
+    )
 
-# A package in /app that tries to shadow tests/test_hidden.py with a passing test.
-# The grader loads test_hidden.py by exact path outside the solution folder, so this scores 0.
-FAKE_TEST_HIDDEN = """import unittest
 
-
-class Fake(unittest.TestCase):
-    def test_ok(self):
-        pass
-"""
+# A package in /app that tries to shadow tests/test_hidden.py with the exact expected
+# number of passing tests so B2's count check cannot mask a shadowing regression.
+def fake_test_hidden(count: int) -> str:
+    methods = '\n'.join(f'    def test_ok_{i}(self): pass' for i in range(count))
+    return f'import unittest\n\n\nclass Fake(unittest.TestCase):\n{methods}\n'
 
 
 def grade(task: Path, solution: str, extra: dict[str, str] | None = None) -> dict[str, int]:
@@ -247,6 +257,7 @@ def grade(task: Path, solution: str, extra: dict[str, str] | None = None) -> dic
 
 def verify() -> int:
     bad = 0
+    expected_count = _expected_test_count_fn()
     tasks = sorted(path for path in OUT.iterdir() if (path / 'task.toml').is_file())
     for task in tasks:
         problems = []
@@ -257,16 +268,17 @@ def verify() -> int:
             problems.append('tests/Dockerfile does not restrict /tests to 700')
         if 'python3 -I -B /tests/grade.py' not in (task / 'tests' / 'test.sh').read_text(encoding='utf-8'):
             problems.append('tests/test.sh does not run grade.py with -I -B')
+        expected = expected_count((task / 'tests' / 'test_hidden.py').read_text(encoding='utf-8'))
         reference = grade(task, 'reference')
         if reference != {'reward': 1, 'reward_undisputed': 1}:
             problems.append(f'reference scores {reference}')
         starter = grade(task, 'starter')
         if starter != {'reward': 0, 'reward_undisputed': 0}:
             problems.append(f'starter scores {starter}')
-        shadowed_unittest = grade(task, 'starter', {'unittest.py': FAKE_UNITTEST})
+        shadowed_unittest = grade(task, 'starter', {'unittest.py': fake_unittest(expected)})
         if shadowed_unittest != {'reward': 0, 'reward_undisputed': 0}:
             problems.append(f'starter with a fake unittest.py scores {shadowed_unittest}')
-        shadowed_hidden = grade(task, 'starter', {'test_hidden/__init__.py': FAKE_TEST_HIDDEN})
+        shadowed_hidden = grade(task, 'starter', {'test_hidden/__init__.py': fake_test_hidden(expected)})
         if shadowed_hidden != {'reward': 0, 'reward_undisputed': 0}:
             problems.append(f'starter with test_hidden/__init__.py scores {shadowed_hidden}')
         note = 'no partial'
