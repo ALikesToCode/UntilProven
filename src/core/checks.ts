@@ -298,10 +298,9 @@ export function sanitizeDetails(raw: unknown): EvidenceDetails {
   const source = raw as Record<string, unknown>;
   for (const field of INT_FIELDS) {
     const value = source[field];
-    if (value === undefined || value === null) continue;
-    const text = typeof value === 'number' ? '' : String(value).trim();
-    if (typeof value !== 'number' && text === '') continue;
-    const number = typeof value === 'number' ? value : Number(text);
+    if (typeof value !== 'number' && typeof value !== 'string') continue;
+    if (typeof value === 'string' && !value.trim()) continue;
+    const number = Number(value);
     // An exit code can be negative, for a process that a signal ended. Dropping it would skip its check.
     const lowest = field === 'exitCode' ? -10_000_000 : 0;
     if (Number.isInteger(number) && number >= lowest && number <= 10_000_000) out[field] = number;

@@ -65,6 +65,23 @@ describe('reading a receipt', () => {
     expect(typeof receipt === 'object' && receipt.details.text).toBeUndefined();
   });
 
+  it.each([
+    { exitCode: 'killed' }, { exitCode: 1.25 }, { exitCode: null }, { exitCode: { toString: 0 } },
+    { status: false }, { failed: [0] }, { skipped: -1 }, { failed: 'unknown', status: 'success' },
+    { passed: -1, status: 'success' }, { failed: undefined, status: 'success' },
+  ])('rejects malformed result fields instead of silently dropping them: %j', async fields => {
+    const result = await receipts.accept(key, body(fields));
+    expect(result.outcome).toBe('invalid');
+    expect(store.evidence).toHaveLength(0);
+    expect((await view()).commit).toBeNull();
+  });
+
+  it('still accepts integer counts and exit codes written as strings', () => {
+    expect(parseReceipt(body({ passed: '43', failed: ' 0 ', exitCode: '-9' }))).toMatchObject({
+      kind: 'test_run', details: { passed: 43, failed: 0, exitCode: -9 },
+    });
+  });
+
   it('reads the key from any accepted header, whatever the case', () => {
     expect(keyFromHeaders({ Authorization: ['Bearer abc'] })).toBe('abc');
     expect(keyFromHeaders({ 'X-UntilProven-Key': ['newkey'], authorization: ['Bearer abc'] })).toBe('newkey');

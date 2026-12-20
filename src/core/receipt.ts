@@ -65,6 +65,13 @@ export function parseReceipt(body: string): Receipt | string {
   if (!COMMIT.test(commit)) return '"commit" has to be a commit id of 7 to 64 hexadecimal characters.';
 
   const details = sanitizeDetails(source);
+  // A dropped exit code can turn an error into a pass. An incomplete test
+  // result with a status can otherwise be mistaken for a build.
+  for (const field of ['passed', 'failed', 'skipped', 'exitCode'] as const) {
+    if (source[field] !== undefined && details[field] === undefined) return `Invalid "${field}". Supply a whole number in range.`;
+  }
+  if ((details.passed === undefined) !== (details.failed === undefined)) return 'Send "passed" and "failed" together.';
+  if (source['status'] !== undefined && !details.status) return '"status" must be a non-empty string.';
   // Losing or truncating the id would turn a delivery retry into an ambiguous rerun.
   const run = source['run'];
   if (typeof run === 'number' && Number.isSafeInteger(run) && run >= 0) details.run = String(run);
