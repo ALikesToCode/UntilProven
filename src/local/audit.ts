@@ -16,7 +16,7 @@ import { NO_CRITERION } from '../services/receipts';
 import { LocalApp } from './app';
 import { BaseDiffSummary, GitRepoState, diffFromBase, inspectEvidenceGit, inspectRepo } from './git';
 import { markdownToAdf } from './markdown';
-import { TrustedKeyEntry, verifyVerdictSignature } from './signing';
+import { TrustedKeyEntry, activeCriteriaDigest, verifyVerdictSignature } from './signing';
 import { projectIdOf } from './tasks';
 
 /**
@@ -107,7 +107,7 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     if (!inScope(evidence.issueId)) continue;
     if (evidence.criterionId === NO_CRITERION) continue;
     const criterion = criteriaById.get(evidence.criterionId);
-    if (!criterion) {
+    if (!criterion || criterion.issueId !== evidence.issueId) {
       add('error', 'store.orphan_evidence', evidence.issueId, `Evidence ${evidence.id} references unknown criterion ${evidence.criterionId}.`);
       continue;
     }
@@ -150,7 +150,10 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     if (!inScope(verdict.issueId)) continue;
     const evidence = evidenceById.get(verdict.evidenceId);
     const criterion = criteriaById.get(verdict.criterionId);
-    if (!evidence || !criterion) {
+    if (
+      !evidence || !criterion || criterion.issueId !== verdict.issueId ||
+      evidence.issueId !== verdict.issueId || evidence.criterionId !== criterion.id
+    ) {
       add('error', 'store.orphan_verdict', verdict.issueId, `Verdict ${verdict.id} references missing evidence or criterion.`);
       continue;
     }
@@ -269,6 +272,9 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
 
     if (!contract || !settings) continue;
     const currentCommit = pipelineCommit(evidence);
+    const currentDigest = options.trustedKeys ? activeCriteriaDigest(activeCriteria) : null;
+    let signedCurrentContract = false;
+    let allCriteriaSigned = activeCriteria.length > 0;
 
     for (const criterion of activeCriteria) {
       const own = evidence.filter((e) => e.criterionId === criterion.id).map((e) => withRerunCheck(e, evidence));
@@ -278,6 +284,7 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
       if (options.trustedKeys) {
         const strictProof = criterionProof(criterion.id, evidence, verdicts, true);
         if (strictProof.state !== 'proven') {
+          allCriteriaSigned = false;
           add(
             'error',
             'signature.missing',
@@ -295,11 +302,13 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
             const checked = verifyVerdictSignature(criterion, item, standingVerdict, sig, options.trustedKeys);
             if (checked.ok) {
               hasValidSignature = true;
-              break;
+              if (sig?.contractDigest === currentDigest) signedCurrentContract = true;
+              if (signedCurrentContract) break;
             }
             lastReason = checked.reason ?? lastReason;
           }
           if (!hasValidSignature) {
+            allCriteriaSigned = false;
             add(
               'error',
               'signature.missing',
@@ -323,6 +332,15 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
           }
         }
       }
+    }
+    // A new requirement can be reviewed separately. Removing one still needs a current approval.
+    if (options.trustedKeys && allCriteriaSigned && !signedCurrentContract) {
+      add(
+        'error',
+        'signature.contract_changed',
+        issueId,
+        `No standing approval covers the active criteria for ${issueId}. Review the changed contract and sign a fresh verdict.`,
+      );
     }
   }
 

@@ -175,8 +175,8 @@ function commandSigner(command: string, args: Args, io: Io, signed: Map<string, 
   }
   if (command !== 'receipt') personOnly({ io }, 'sign a verdict');
   const key = loadPrivateKey(raw.startsWith('-----BEGIN ') ? raw : resolve(io.cwd, raw));
-  return (criterion, evidence, verdict) => {
-    const signature = signVerdict(criterion, evidence, verdict, key, (io.now ?? Date.now)());
+  return (criterion, evidence, verdict, criteria) => {
+    const signature = signVerdict(criterion, evidence, verdict, criteria, key, (io.now ?? Date.now)());
     signed.set(verdict.id, signature.keyId);
     return signature;
   };

@@ -213,7 +213,8 @@ export class FileStore implements ContractStore {
           throw new StoreError('Cannot sign a verdict without its matching criterion and evidence.');
         }
         // A concurrent writer must never supply a verdict for this command to sign.
-        (state.signatures ??= {})[verdict.id] = this.sign(criterion, evidence, verdict);
+        const requirements = state.criteria.filter((c) => c.issueId === verdict.issueId);
+        (state.signatures ??= {})[verdict.id] = this.sign(criterion, evidence, verdict, requirements);
       }
       state.verdicts.push(verdict);
     });

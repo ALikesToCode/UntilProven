@@ -510,6 +510,43 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect(Object.keys(store.read().signatures ?? {})).toEqual(signedVerdicts);
   });
 
+  it('keeps the set of reviewed criteria and the origin of the evidence with the approval', async () => {
+    const { criterionId, head } = await setupTask();
+    expect((await cli(['criterion', 'POD-1', 'Release notes describe the arithmetic change', '--needs', 'attestation'])).code).toBe(EXIT.ok);
+    const privateKey = join(externalDir, 'reviewer.key');
+    const publicKeys = join(externalDir, 'reviewers.json');
+    expect((await cli(['keygen', '--out', privateKey, '--pub', publicKeys])).code).toBe(EXIT.ok);
+    const submitted = await mcpCall('submit-evidence', {
+      criterionId, kind: 'test_run', summary: 'Arithmetic suite passed on HEAD', passed: 4, failed: 0, commit: head,
+    });
+    const evidenceId = submitted.body['evidenceId'] as string;
+    expect((await cli(['accept', evidenceId, '--sign-key', privateKey])).code).toBe(EXIT.ok);
+    const strict = ['gate', 'POD-1', '--audit', '--verify-git', '--trusted-keys', publicKeys];
+    expect((await cli(strict)).code).toBe(EXIT.notProven);
+
+    const file = join(workDir, '.untilproven', 'state.json');
+    const original = JSON.parse(readFileSync(file, 'utf8')) as State;
+    const remaining = original.criteria.find((c) => c.id !== criterionId)!;
+    const reduced = { ...original, criteria: original.criteria.filter((c) => c.id === criterionId) };
+    writeFileSync(file, JSON.stringify(reduced));
+    const afterRemoval = await cli(strict);
+    expect(afterRemoval.code).toBe(EXIT.notProven);
+    expect(afterRemoval.out).toContain('active criteria');
+
+    writeFileSync(file, JSON.stringify(original));
+    expect((await cli(['attest', 'POD-1', remaining.id, 'I checked the release notes for the arithmetic change.', '--sign-key', privateKey])).code).toBe(EXIT.ok);
+    expect((await cli(strict)).code).toBe(EXIT.ok);
+    expect((await cli(['criterion', 'POD-1', 'The user guide includes an example', '--needs', 'attestation'])).code).toBe(EXIT.ok);
+    expect((await cli(strict)).code).toBe(EXIT.notProven);
+    const extra = openLocal(join(workDir, '.untilproven')).store.read().criteria.at(-1)!;
+    expect((await cli(['attest', 'POD-1', extra.id, 'I reviewed the example in the user guide.', '--sign-key', privateKey])).code).toBe(EXIT.ok);
+    expect((await cli(strict)).code).toBe(EXIT.ok);
+    const reviewed = JSON.parse(readFileSync(file, 'utf8')) as State;
+    reviewed.evidence.find((e) => e.id === evidenceId)!.createdAt += 60000;
+    writeFileSync(file, JSON.stringify(reviewed));
+    expect((await cli(strict)).code).toBe(EXIT.notProven);
+  });
+
   it('enforces Ed25519 signed verdicts and catches direct state.json tampering including gateMode=off bypasses', async () => {
     const { criterionId, head } = await setupTask();
     const privKey = join(externalDir, 'reviewer.key');

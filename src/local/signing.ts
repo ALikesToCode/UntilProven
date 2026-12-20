@@ -18,18 +18,19 @@ import { Criterion, Evidence, Verdict } from '../core/types';
  * PR branch).
  */
 
-export const SIGNATURE_SCHEMA = 'untilproven-verdict-v1';
+export const SIGNATURE_SCHEMA = 'untilproven-verdict-v2';
 
 export interface VerdictSignature {
   schema: typeof SIGNATURE_SCHEMA;
   algorithm: 'ed25519';
   keyId: string;
-  /** Base64-encoded Ed25519 signature over canonicalJson(verdictSigningPayload(...)). */
+  /** Base64-encoded Ed25519 signature over the canonical verdict payload. */
   signature: string;
   signedAt: number;
+  contractDigest: string;
 }
 
-export type VerdictSigner = (criterion: Criterion, evidence: Evidence, verdict: Verdict) => VerdictSignature;
+export type VerdictSigner = (criterion: Criterion, evidence: Evidence, verdict: Verdict, criteria: Criterion[]) => VerdictSignature;
 
 export interface TrustedKeyEntry {
   keyId: string;
@@ -69,32 +70,23 @@ export function keyIdOf(publicKey: KeyObject | string): string {
   return createHash('sha256').update(der).digest('hex').slice(0, 16);
 }
 
-/** The canonical payload bound by a verdict signature. Changing any field invalidates the signature. */
-export function verdictSigningPayload(
-  criterion: Pick<Criterion, 'id' | 'text' | 'requiredKind'>,
-  evidence: Pick<Evidence, 'id' | 'kind' | 'channel' | 'summary' | 'url' | 'details'>,
-  verdict: Pick<Verdict, 'id' | 'issueId' | 'decision' | 'reason' | 'channel' | 'actorAccountId' | 'independent' | 'createdAt'>,
-): Record<string, unknown> {
-  return {
-    schema: SIGNATURE_SCHEMA,
-    verdictId: verdict.id,
-    issueId: verdict.issueId,
-    criterionId: criterion.id,
-    criterionText: criterion.text,
-    criterionRequiredKind: criterion.requiredKind,
-    evidenceId: evidence.id,
-    evidenceKind: evidence.kind,
-    evidenceChannel: evidence.channel,
-    evidenceSummary: evidence.summary,
-    evidenceUrl: evidence.url,
-    evidenceDetails: evidence.details,
-    decision: verdict.decision,
-    reason: verdict.reason,
-    channel: verdict.channel,
-    actorAccountId: verdict.actorAccountId,
-    independent: verdict.independent,
-    createdAt: verdict.createdAt,
-  };
+/** Keep criterion order out of the decision. Each id, requirement and evidence kind matters. */
+export function activeCriteriaDigest(criteria: Criterion[]): string {
+  const requirements = criteria
+    .filter((c) => c.active)
+    .map(({ id, text, requiredKind }) => ({ id, text, requiredKind }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return createHash('sha256').update(canonicalJson(requirements)).digest('hex');
+}
+
+function verdictSigningPayload(
+  { id, text, requiredKind }: Criterion,
+  evidence: Evidence,
+  verdict: Verdict,
+  { signedAt, contractDigest }: Pick<VerdictSignature, 'signedAt' | 'contractDigest'>,
+): Buffer {
+  const bound = { schema: SIGNATURE_SCHEMA, criterion: { id, text, requiredKind }, evidence, verdict, signedAt, contractDigest };
+  return Buffer.from(canonicalJson(bound), 'utf8');
 }
 
 /** Generates a fresh Ed25519 keypair for a reviewer or CI verifier. */
@@ -220,22 +212,24 @@ export function loadTrustedKeys(filePath: string): Map<string, TrustedKeyEntry> 
 
 /** Signs a verdict over its canonical payload. */
 export function signVerdict(
-  criterion: Pick<Criterion, 'id' | 'text' | 'requiredKind'>,
-  evidence: Pick<Evidence, 'id' | 'kind' | 'channel' | 'summary' | 'url' | 'details'>,
-  verdict: Pick<Verdict, 'id' | 'issueId' | 'decision' | 'reason' | 'channel' | 'actorAccountId' | 'independent' | 'createdAt'>,
+  criterion: Criterion,
+  evidence: Evidence,
+  verdict: Verdict,
+  criteria: Criterion[],
   { privateKey, keyId }: ReturnType<typeof loadPrivateKey>,
   signedAt: number = Date.now(),
 ): VerdictSignature {
-  const payload = canonicalJson(verdictSigningPayload(criterion, evidence, verdict));
-  const signature = sign(null, Buffer.from(payload, 'utf8'), privateKey).toString('base64');
-  return { schema: SIGNATURE_SCHEMA, algorithm: 'ed25519', keyId, signature, signedAt };
+  const contractDigest = activeCriteriaDigest(criteria);
+  const payload = verdictSigningPayload(criterion, evidence, verdict, { signedAt, contractDigest });
+  const signature = sign(null, payload, privateKey).toString('base64');
+  return { schema: SIGNATURE_SCHEMA, algorithm: 'ed25519', keyId, signature, signedAt, contractDigest };
 }
 
 /** Verifies a stored signature against a trusted keyring and the current criterion/evidence/verdict records. */
 export function verifyVerdictSignature(
-  criterion: Pick<Criterion, 'id' | 'text' | 'requiredKind'>,
-  evidence: Pick<Evidence, 'id' | 'kind' | 'channel' | 'summary' | 'url' | 'details'>,
-  verdict: Pick<Verdict, 'id' | 'issueId' | 'decision' | 'reason' | 'channel' | 'actorAccountId' | 'independent' | 'createdAt'>,
+  criterion: Criterion,
+  evidence: Evidence,
+  verdict: Verdict,
   sig: VerdictSignature | undefined,
   trustedKeys: Map<string, TrustedKeyEntry>,
 ): SignatureCheck {
@@ -247,8 +241,8 @@ export function verifyVerdictSignature(
   if (!entry) return { ok: false, keyId: sig.keyId, reason: `Signing key ${sig.keyId} is not in the trusted keyring.` };
   try {
     const publicKey = createPublicKey(entry.publicKeyPem);
-    const payload = canonicalJson(verdictSigningPayload(criterion, evidence, verdict));
-    const valid = verify(null, Buffer.from(payload, 'utf8'), publicKey, Buffer.from(sig.signature, 'base64'));
+    const payload = verdictSigningPayload(criterion, evidence, verdict, sig);
+    const valid = verify(null, payload, publicKey, Buffer.from(sig.signature, 'base64'));
     if (!valid) {
       return { ok: false, keyId: sig.keyId, keyName: entry.name, reason: 'Signature does not match the stored criterion, evidence, and verdict.' };
     }
