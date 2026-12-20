@@ -396,6 +396,75 @@ describe('a project that takes test runs only from its pipeline', () => {
   });
 });
 
+describe('delivery retries with explicit execution ids', () => {
+  it.each(['first', 123])('keeps a larger suite proven when run %s arrives again', async run => {
+    const first = body({ run, passed: 12 });
+    await receipts.accept(key, first);
+    await receipts.accept(key, body({ run: 'next', passed: 43 }));
+    const before = await view();
+    expect((await receipts.accept(key, first)).outcome).toBe('duplicate');
+    expect((await view()).criteria[0]).toEqual(before.criteria[0]);
+    expect(store.evidence).toHaveLength(2);
+    expect(store.verdicts).toHaveLength(2);
+  });
+
+  it('cannot restore a held pass or reopen a recovered run with a retry', async () => {
+    const full = body({ run: '1' });
+    const drop = body({ run: '2', passed: 12 });
+    await receipts.accept(key, full);
+    await receipts.accept(key, drop);
+    expect((await receipts.accept(key, full)).outcome).toBe('duplicate');
+    expect((await view()).criteria[0]!.state).toBe('submitted');
+    expect((await receipts.accept(key, body({ run: '3' }))).outcome).toBe('recorded');
+    const before = await view();
+    expect(before.criteria[0]!.state).toBe('proven');
+    for (const retry of [drop, full]) {
+      expect((await receipts.accept(key, retry)).outcome).toBe('duplicate');
+      expect((await view()).criteria[0]).toEqual(before.criteria[0]);
+    }
+  });
+
+  it('does not apply an old execution to a replacement requirement', async () => {
+    const original = body({ run: '1' });
+    await receipts.accept(key, original);
+    const id = (await view()).criteria[0]!.id;
+    await contracts.replaceCriterion('MOBL-1', ALICE, id, { text: 'Run the integration suite', requiredKind: 'test_run' });
+    expect((await receipts.accept(key, original)).outcome).toBe('duplicate');
+    expect((await view()).criteria[0]!.state).toBe('unproven');
+    expect((await receipts.accept(key, body({ run: '2' }))).outcome).toBe('recorded');
+    expect((await view()).criteria[0]!.state).toBe('proven');
+  });
+
+  it('can finish a partial delivery without duplicating the result already stored', async () => {
+    await contracts.addCriteria('MOBL-1', ALICE, [{ text: 'Run tests on mobile', requiredKind: 'test_run' }]);
+    const insert = store.insertEvidence.bind(store);
+    let writes = 0;
+    store.insertEvidence = async item => {
+      if (++writes === 2) throw new Error('Interrupted delivery');
+      await insert(item);
+    };
+    const result = body({ run: 'delivery' });
+    await expect(receipts.accept(key, result)).rejects.toThrow('Interrupted delivery');
+    expect(store.evidence).toHaveLength(1);
+    const first = store.evidence[0]!;
+    first.details = Object.fromEntries(Object.entries(first.details).reverse());
+    expect((await receipts.accept(key, result)).outcome).toBe('recorded');
+    expect(store.evidence).toHaveLength(2);
+    expect(store.evidence[1]!.criterionId).not.toBe(first.criterionId);
+    expect((await receipts.accept(key, result)).outcome).toBe('duplicate');
+  });
+
+  it('preserves numeric ids and treats invalid ids as input errors', async () => {
+    expect(parseReceipt(body({ run: 123 }))).toMatchObject({ details: { run: '123' } });
+    expect((await receipts.accept(key, body({ run: 123 }))).outcome).toBe('recorded');
+    expect((await receipts.accept(key, body({ run: '123' }))).outcome).toBe('duplicate');
+    for (const run of [' ', 'a'.repeat(65), 42.5, -1, Number.MAX_SAFE_INTEGER + 1, {}]) {
+      expect((await receipts.accept(key, body({ run }))).outcome).toBe('invalid');
+    }
+    expect(store.evidence).toHaveLength(1);
+  });
+});
+
 describe('what a coding agent is told', () => {
   it('learns the commit, that its proof went stale, and what only the pipeline can prove', async () => {
     const { toAgentContract } = await import('../src/services/agent');

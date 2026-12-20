@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { checksPassed, runChecks } from '../core/checks';
 import { PodError } from '../core/errors';
 import { newId } from '../core/ids';
@@ -157,16 +158,21 @@ export class ReceiptService {
     const criteria = before.criteria.filter(
       (c) => c.active && (c.requiredKind === receipt.kind || (c.requiredKind === 'any' && kindFor(c.text) === receipt.kind)),
     );
+    const matchesReceipt = (e: Evidence) =>
+      e.channel === 'ci' && e.kind === receipt.kind && !unstableRun(e) && isDeepStrictEqual(e.details, receipt.details);
+    const prior = receipt.details.run ? before.evidence.find(matchesReceipt) : undefined;
     if (criteria.length === 0) {
-      await this.noteCommit(issue, receipt, before, settings);
+      if (!prior) await this.noteCommit(issue, receipt, before, settings);
       return 'no_criterion';
     }
 
-    const detailsKey = JSON.stringify(receipt.details);
     let stored = false;
     let passing = true;
     for (const criterion of criteria) {
       const own = before.evidence.filter((e) => e.criterionId === criterion.id && !unstableRun(e));
+      // A retry can finish delivery to an existing criterion. It cannot prove a
+      // requirement added after the run or change a verdict on that execution.
+      if (prior && (criterion.createdAt >= prior.createdAt || own.some(matchesReceipt))) continue;
       const previousPassed = receipt.kind === 'test_run' ? highestPassed(before.evidence, criterion.id, ['ci']) : null;
       const checks = runChecks({
         requiredKind: criterion.requiredKind,
@@ -181,6 +187,7 @@ export class ReceiptService {
       const countDropped = incomingChecksPassed && checks.some((check) => check.id === 'test_run.count_dropped');
       const currentCommit = pipelineCommit(before.evidence);
       const hasStandingCiPass =
+        !receipt.details.run &&
         receipt.kind === 'test_run' &&
         typeof receipt.details.passed === 'number' &&
         own.some((e) => {
@@ -191,13 +198,9 @@ export class ReceiptService {
           const standing = latestVerdict(e.id, before.verdicts);
           return standing?.decision === 'accepted' && standing.channel === 'ci';
         });
-      // A pipeline that retries a step sends the same receipt again. Receipts from earlier
-      // commits the pipeline has moved past stay deduplicated. On the current commit, an
-      // earlier receipt that CI itself rejected no longer stands, and an earlier smaller or
-      // rejected run must not suppress a new passing count-drop while a higher standing CI
-      // pass exists on the same commit.
-      const duplicate = own.some((e) => {
-        if (e.channel !== 'ci' || e.kind !== receipt.kind || JSON.stringify(e.details) !== detailsKey) return false;
+      // Without a run id identical counts can be a genuine recovery or a fresh drop.
+      const duplicate = !receipt.details.run && own.some((e) => {
+        if (!matchesReceipt(e)) return false;
         if (isStale(e, currentCommit)) return true;
         const standing = latestVerdict(e.id, before.verdicts);
         if (standing?.decision === 'rejected' && standing.channel === 'ci') return false;
@@ -414,8 +417,7 @@ export class ReceiptService {
    * commit, so proof of an earlier commit goes stale.
    */
   private async noteCommit(issue: IssueInfo, receipt: Receipt, before: ContractBundle, settings: ProjectSettings): Promise<void> {
-    const detailsKey = JSON.stringify(receipt.details);
-    if (before.evidence.some((e) => e.criterionId === NO_CRITERION && e.kind === receipt.kind && JSON.stringify(e.details) === detailsKey)) return;
+    if (before.evidence.some((e) => e.criterionId === NO_CRITERION && e.kind === receipt.kind && isDeepStrictEqual(e.details, receipt.details))) return;
     const now = this.now();
     await this.store.insertEvidence(
       {

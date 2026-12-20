@@ -202,7 +202,9 @@ On a clean checkout, a drop in passing tests holds the result for review. A fail
 
 If the task, contract, evidence, verdicts, project settings or pipeline key change during a check, `verify` discards the result. Review the changes before running the check again. Updates to other tasks can proceed.
 
-If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Include a unique `run` for each execution so a fresh pass after a failure can be distinguished from a replay of the old receipt. Reuse that value for delivery retries. Check that the runner produced the file.
+If a separate runner already did the work, `untilproven receipt --file result.json` imports its result. For tests, supply `issue`, `commit`, `passed` and `failed`. For a build, supply `issue`, `commit`, `kind` set to `build` and `status`. Check that the runner produced the file.
+
+Give each execution a unique `run`, including the attempt number when a job runs again. Use a string of up to 64 characters or a non-negative safe integer. Resend the same receipt for a delivery retry. This keeps old results from reopening a recovered run or clearing a review hold. Without a run ID, identical counts can also mean a fresh run.
 
 ## Sign a review
 

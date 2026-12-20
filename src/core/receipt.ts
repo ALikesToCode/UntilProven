@@ -65,6 +65,12 @@ export function parseReceipt(body: string): Receipt | string {
   if (!COMMIT.test(commit)) return '"commit" has to be a commit id of 7 to 64 hexadecimal characters.';
 
   const details = sanitizeDetails(source);
+  // Losing or truncating the id would turn a delivery retry into an ambiguous rerun.
+  const run = source['run'];
+  if (typeof run === 'number' && Number.isSafeInteger(run) && run >= 0) details.run = String(run);
+  if (run != null && (!details.run || details.run !== text(run))) {
+    return '"run" must be a non-empty string of up to 64 characters or a non-negative safe integer.';
+  }
   // A receipt is about numbers and a state. Free text from a pipeline has no place in it.
   delete details.text;
   details.commit = commit;
