@@ -26,7 +26,7 @@ Asked what is left in a whole project, call `list-unproven-work` with the projec
 
 ## Evidence
 
-Evidence records something you ran or made in this session. Copy its numbers from the output. Copied output is your self-reported claim, not independent proof — a person or pipeline still reviews or re-runs it against the actual commit.
+Report what you ran or made in this session. Copy the counts from the output and give the commit you tested. Leave credentials, private test cases and private links out of excerpts. A reviewer or pipeline still needs to check your claim against that commit.
 
 Every piece needs `criterionId`, `kind`, and a `summary` of one or two sentences on what it shows about that criterion. Add `agentName` so the team can see which agent sent it.
 
