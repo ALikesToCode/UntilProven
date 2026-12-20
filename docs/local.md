@@ -114,9 +114,11 @@ For a release, keep the expected keys in a reviewer-controlled job. A change to 
 untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilproven/reviewers.json"
 ```
 
-- `--audit` checks evidence, decisions and settings against the events in the store. `untilproven audit POD-1 --base origin/main` also lists changed test files and warns about differences between task text and the contract.
+- `--audit` checks evidence, decisions and settings against the events in the store. It also compares the task file with the active contract. `untilproven audit POD-1 --base origin/main` also lists changed test files.
 - `--verify-git` requires a clean Git checkout apart from store changes. Test runs and builds that prove a criterion must cite a commit that resolves to `HEAD`. Signing a run on edited files cannot satisfy this check. Run it again on the clean commit and sign the new result.
 - `--trusted-keys` requires an independent, signed approval for every active criterion, even when project settings allow self-review or turn off the gate. At least one of those approvals must cover the current set of criteria. Removing a requirement after review can therefore require fresh approval. The gate refuses keyrings inside the store or the Git checkout. Protect the external keyring from edits.
+
+Both `--audit` and `--trusted-keys` block a task if a requirement in the file has no active match, even if someone retired it earlier. They also block a task if a requirement imported from the file disappears or changes wording. Case matters. Extra spaces and checkbox marks do not. You can still keep additional criteria in the contract alone.
 
 Any of these options makes an empty selection an error. `UNTILPROVEN_TRUSTED_KEYS` can supply the keyring path. `show` displays the recorded decisions and signature labels. Use the gate above to verify them.
 

@@ -65,7 +65,7 @@ export interface AuditReport {
   baseDiff: BaseDiffSummary | null;
 }
 
-const normText = (value: string): string => value.replace(/\s+/g, ' ').trim().toLowerCase();
+const normText = (value: string): string => value.replace(/\s+/g, ' ').trim();
 
 export async function auditLocalStore(app: LocalApp, options: AuditOptions): Promise<AuditReport> {
   const state = app.store.read();
@@ -242,12 +242,11 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     if (task && contract) {
       const fileCriteria = extractCriteria(markdownToAdf(task.body)).map((c) => normText(c.text));
       const fileSet = new Set(fileCriteria);
-      const retiredSet = new Set(criteria.filter((c) => !c.active).map((c) => normText(c.text)));
       const activeSet = new Set(activeCriteria.map((c) => normText(c.text)));
       for (const criterion of activeCriteria) {
         if (criterion.source === 'description' && !fileSet.has(normText(criterion.text))) {
           add(
-            'warning',
+            'error',
             'task.criteria_drift',
             issueId,
             `Contract criterion "${criterion.text}" came from the task file, but is no longer listed in tasks/${issueId}.md.`,
@@ -255,12 +254,12 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
         }
       }
       for (const text of fileSet) {
-        if (!activeSet.has(text) && !retiredSet.has(text)) {
+        if (!activeSet.has(text)) {
           add(
-            'warning',
+            'error',
             'task.criteria_drift',
             issueId,
-            `tasks/${issueId}.md lists a criterion not in the contract: "${text}".`,
+            `tasks/${issueId}.md lists "${text}" without a matching active criterion. Add it to the contract or correct the task file.`,
           );
         }
       }

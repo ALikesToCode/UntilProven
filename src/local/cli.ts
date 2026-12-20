@@ -581,7 +581,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
         const taskErrors = integrityErrors.filter((f) => f.issueKey?.toUpperCase() === result.key.toUpperCase());
         if (taskErrors.length > 0) {
           result.pass = false;
-          result.reason = taskErrors.map((e) => e.message).join(' ');
+          result.reason = taskErrors.map((e) => `[${e.code}] ${e.message}`).join(' ');
         }
       }
     }

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openLocal } from '../src/local/app';
 import { EXIT, run } from '../src/local/cli';
 import { parseTask } from '../src/local/tasks';
 
@@ -43,6 +44,83 @@ async function closedTask() {
   expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.ok);
   return id;
 }
+
+function editTask(edit: (body: string) => string) {
+  const path = taskPath('POD-1');
+  writeFileSync(path, edit(readFileSync(path, 'utf8')));
+}
+
+describe('task criteria at the time of an audit', () => {
+  it.each([
+    ['added', (body: string) => body + '\n- Include the VAT rate\n'],
+    ['edited', (body: string) => body.replace('a header', 'two headers')],
+    ['recased', (body: string) => body.replace('a header', 'a HEADER')],
+    ['removed', (body: string) => body.replace('- The export has a header', '')],
+  ] as const)('blocks audited proof when a requirement is %s', async (_, edit) => {
+    await closedTask();
+    editTask(edit);
+    const before = readFileSync(join(root, 'state.json'), 'utf8');
+    const gate = await cli('gate', '--closed', '--audit', '--json');
+    expect(gate.code, gate.out).toBe(EXIT.notProven);
+    expect(JSON.parse(gate.out)).toMatchObject({
+      pass: false, results: [{ key: 'POD-1', pass: false }],
+      integrityErrors: expect.arrayContaining([expect.objectContaining({ code: 'task.criteria_drift', severity: 'error' })]),
+    });
+    expect((await cli('audit', 'POD-1')).code).toBe(EXIT.notProven);
+    expect((await cli('gate', 'POD-1', '--audit')).out).toContain('task.criteria_drift');
+    const hook = await cli('gate', 'POD-1', '--audit', '--hook');
+    expect(hook.code).toBe(2);
+    expect(hook.err).toContain('task.criteria_drift');
+    expect((await cli('gate', 'POD-1')).code).toBe(EXIT.ok);
+    expect(readFileSync(join(root, 'state.json'), 'utf8')).toBe(before);
+  });
+
+  it('blocks a trusted approval for the old wording even without --audit', async () => {
+    const key = join(workspace, 'reviewer.key');
+    const trusted = join(workspace, 'reviewers.json');
+    expect((await cli('keygen', '--out', key, '--pub', trusted)).code).toBe(EXIT.ok);
+    await cli('new', 'CSV export', '-c', 'Download /Export', '--assignee', 'worker');
+    const id = JSON.parse((await cli('start', 'POD-1', '--json')).out).criteria[0].id;
+    const proof = await cli('attest', 'POD-1', id, 'I downloaded the CSV.', '--sign-key', key);
+    expect(proof.code, proof.err).toBe(EXIT.ok);
+    const gate = () => cli('gate', 'POD-1', '--trusted-keys', trusted);
+    const before = await gate();
+    expect(before.code, before.err || before.out).toBe(EXIT.ok);
+    editTask(body => body.replace('/Export', '/export'));
+    const after = await gate();
+    expect(after.code, after.out).toBe(EXIT.notProven);
+    expect(after.out).toContain('task.criteria_drift');
+  });
+
+  it('requires fresh proof when a retired requirement returns to the file', async () => {
+    await closedTask();
+    const text = 'Include the VAT rate';
+    const added = await cli('criterion', 'POD-1', text, '--json');
+    const id = JSON.parse(added.out).criteria[1].id;
+    const app = openLocal(root, () => ++now);
+    await app.contracts.removeCriterion('POD-1', { accountId: 'reviewer', via: 'ui' }, id);
+    expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.ok);
+    editTask(body => body + '\n- ' + text + '\n');
+    const gate = await cli('gate', 'POD-1', '--audit');
+    expect(gate.code, gate.out).toBe(EXIT.notProven);
+    expect(gate.out).toContain(text);
+    const restored = await cli('criterion', 'POD-1', text, '--json');
+    const newId = JSON.parse(restored.out).criteria[1].id;
+    expect(newId).not.toBe(id);
+    expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.notProven);
+    expect((await cli('attest', 'POD-1', newId, 'The rate matches the invoice.')).code).toBe(EXIT.ok);
+    expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.ok);
+  });
+
+  it('allows formatting edits and additional contract-only requirements', async () => {
+    await closedTask();
+    editTask(body => body.replace('- The export', '- [x] The   export'));
+    const added = await cli('criterion', 'POD-1', 'Check the totals', '--json');
+    const id = JSON.parse(added.out).criteria[1].id;
+    expect((await cli('attest', 'POD-1', id, 'The totals match.')).code).toBe(EXIT.ok);
+    expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.ok);
+  });
+});
 
 describe('status filters on hand-edited tasks', () => {
   it.each(['complete', 'Done.', '', 'done\nstatus: todo'])('does not silently omit status %j from a mixed selection', async status => {
