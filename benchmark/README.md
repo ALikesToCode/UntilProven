@@ -14,6 +14,7 @@ The numbers are from one machine on 25 Nov 2026. Nothing here was read by a seco
 | [PROTOCOL.md](PROTOCOL.md) | The conditions, the measures and the decision rule, with every change after the first commit |
 | `tasks/<id>/` | One task: `TASK.md` (what the agent sees), `starter/` (code and visible tests), `hidden/` (the acceptance tests), `reference/` (a solution that passes them), `partial/` (a plausible solution that passes only the visible tests), `meta.json` |
 | `harness/` | The code that runs agents, reviews and scoring |
+| [`harbor/`](harbor/README.md) | The same 30 tasks as Harbor tasks, for running any agent Harbor supports, and the adapter that writes them |
 | `records/pilot/` | The pilot: 30 runs of the first ten tasks by three agents. A development set |
 | `records/full/` | The full set: one record per run and per review, the transcripts, `results.md` and `results.json` |
 
