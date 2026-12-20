@@ -413,10 +413,12 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     });
     const signedKeyId = result.verdict && ctx.signed.get(result.verdict.id);
     const view = await ctx.app.contracts.view(result.issueKey, ctx.person);
-    const modeNote = result.authenticatedPipeline ? 'authenticated pipeline' : 'local run (waits for review)';
+    const modeNote = result.authenticatedPipeline ? 'authenticated pipeline' : 'local run';
+    const pending = result.authenticatedPipeline ? 'held for review' : 'waits for review';
+    const outcome = !result.evidence.checksPassed ? 'checks failed' : result.verdict ? 'accepted' : pending;
     const header = [
-      `Verified ${result.issueKey} (${result.criterion.id}) [${modeNote}]: exit ${result.exitCode}, ${result.evidence.checksPassed ? 'checks passed' : 'checks failed'}${
-        result.dirtyTree ? ' (held for review: dirty or modified working tree)' : ''
+      `Checked ${result.issueKey} (${result.criterion.id}) [${modeNote}]: exit ${result.exitCode}, ${outcome}${
+        result.dirtyTree ? ' (dirty or modified working tree)' : ''
       }${signedKeyId ? ` [signed:${signedKeyId}]` : ''}.`,
     ];
     print(

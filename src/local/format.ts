@@ -80,13 +80,13 @@ const STATE: Record<CriterionView['state'], string> = {
 
 export function evidenceSource(evidence: EvidenceView): string {
   if (evidence.channel === 'ci') {
-    return 'pipeline [verified execution]';
+    return 'pipeline [reported result]';
   }
   if (evidence.channel === 'agent') {
     return `agent ${evidence.agentName ?? 'unnamed'} for ${evidence.actorAccountId ?? 'nobody'} [self-reported claim]`;
   }
   if (evidence.channel === 'sample') return 'sample data';
-  return `${evidence.actorAccountId ?? 'a person'} [typed by a person]`;
+  return `${evidence.actorAccountId ?? 'unknown'} [local submission]`;
 }
 
 export function evidenceLines(
@@ -128,7 +128,7 @@ export function evidenceLines(
     }
   }
   if (evidence.verdict) {
-    const signed = options.signedKeyId ? ` [signed:${options.signedKeyId}]` : '';
+    const signed = options.signedKeyId ? ` [signature on file for ${options.signedKeyId}, trust unchecked]` : '';
     lines.push(`      ${evidence.verdict.decision} by ${evidence.verdict.actorAccountId ?? evidence.verdict.channel}${signed}: ${evidence.verdict.reason}`);
   }
   return lines;
@@ -145,7 +145,7 @@ export function contractLines(
     if (view.suggestions.length > 0) lines.push(`  Run: untilproven start ${view.issue.key}`);
     return lines;
   }
-  lines.push(`  ${view.summary.proven} of ${view.summary.total} criteria proven. Gate: ${view.gate.pass ? 'PASS' : 'NO'}. ${view.gate.reason}`);
+  lines.push(`  ${view.summary.proven} of ${view.summary.total} criteria proven. Project gate: ${view.gate.pass ? 'PASS' : 'NO'}. ${view.gate.reason}`);
   for (const criterion of view.criteria) {
     const needs = criterion.requiredKind === 'any' ? '' : `  (needs ${criterion.requiredKind})`;
     lines.push(`  ${criterion.id}  ${STATE[criterion.state]}: ${criterion.text}${needs}`);

@@ -184,7 +184,7 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
       ...(commit ? { commit } : {}),
       ...(repoAfter?.branch ? { branch: repoAfter.branch } : {}),
     });
-    summary = `${authenticatedPipeline ? 'Pipeline-verified' : 'Locally verified'} test run on ${short}: ${finalPassed} passed, ${finalFailed} failed, exit ${exitCode}`;
+    summary = `${authenticatedPipeline ? 'Pipeline' : 'Local'} test run on ${short}: ${finalPassed} passed, ${finalFailed} failed, exit ${exitCode}`;
   } else {
     const status = exitCode === 0 ? 'passed' : 'failed';
     details = sanitizeDetails({
@@ -193,7 +193,7 @@ export async function runLocalVerification(app: LocalApp, options: VerifyOptions
       ...(commit ? { commit } : {}),
       ...(repoAfter?.branch ? { branch: repoAfter.branch } : {}),
     });
-    summary = `${authenticatedPipeline ? 'Pipeline-verified' : 'Locally verified'} build on ${short}: ${status}, exit ${exitCode}`;
+    summary = `${authenticatedPipeline ? 'Pipeline' : 'Local'} build on ${short}: ${status}, exit ${exitCode}`;
   }
 
   const settings = await app.store.getSettings(issue.projectId);

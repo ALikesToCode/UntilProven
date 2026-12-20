@@ -314,6 +314,8 @@ describe('local verification privacy, authority separation, git checks, and sign
     // 2. Ordinary local verify WITHOUT a pipeline key records channel='ui' (waits for review, never auto-proves as 'ci')
     const localRun = await cli(['verify', 'POD-1', criterionId, '--kind', 'test_run', '--', process.execPath, passScript]);
     expect(localRun.code).toBe(EXIT.ok);
+    expect(localRun.out).toContain('waits for review');
+    expect(localRun.out).toContain('[local submission]');
     const afterLocal = JSON.parse((await cli(['show', 'POD-1', '--json'])).out) as {
       criteria: Array<{ state: string; evidence: Array<{ channel: string; standing: string }> }>;
     };
@@ -501,6 +503,9 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect(first.code).toBe(EXIT.ok);
     const { signedVerdicts } = JSON.parse(first.out) as { signedVerdicts: string[] };
     expect(signedVerdicts).toHaveLength(1);
+    const shown = await cli(['show', 'POD-1']);
+    expect(shown.out).toContain('pipeline [reported result]');
+    expect(shown.out).toContain('trust unchecked');
     const store = openLocal(join(workDir, '.untilproven')).store;
     expect(Object.keys(store.read().signatures ?? {})).toEqual(signedVerdicts);
     expect((await cli(['gate', 'POD-1', '--audit', '--trusted-keys', trusted, '--verify-git'])).code).toBe(EXIT.ok);
