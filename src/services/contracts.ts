@@ -126,11 +126,13 @@ export class ContractService {
     const active = bundle.criteria.filter((c) => c.active);
     const taken = new Set(active.map((c) => textKey(c.text)));
     const additions: Suggestion[] = [];
+    const described = extractCriteria(issue.description);
     for (const input of inputs) {
       const text = cleanCriterion(input?.text);
       if (taken.has(textKey(text))) throw new PodError('conflict', `"${text}" is already in the contract.`);
       taken.add(textKey(text));
-      additions.push({ text, requiredKind: toRequiredKind(input?.requiredKind), source: 'manual', sourceRef: null });
+      const sourceRef = described.find(c => c.text === text)?.anchor ?? null;
+      additions.push({ text, requiredKind: toRequiredKind(input?.requiredKind), source: sourceRef ? 'description' : 'manual', sourceRef });
     }
     roomFor(active.length, additions.length);
     if (!bundle.contract) await this.startContract(issue, caller, []);
@@ -170,13 +172,14 @@ export class ContractService {
     if (clash) throw new PodError('conflict', `"${text}" is already in the contract.`);
     const now = this.now();
     const sameText = text === current.text;
+    const sourceRef = sameText ? current.sourceRef : extractCriteria(issue.description).find(c => c.text === text)?.anchor ?? null;
     const replacement: Criterion = {
       id: newId(now),
       issueId: issue.id,
       position: current.position,
       text,
-      source: sameText ? current.source : 'manual',
-      sourceRef: sameText ? current.sourceRef : null,
+      source: sameText ? current.source : sourceRef ? 'description' : 'manual',
+      sourceRef,
       requiredKind,
       active: true,
       createdBy: caller.accountId,

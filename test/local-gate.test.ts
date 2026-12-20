@@ -19,13 +19,15 @@ beforeEach(async () => {
 
 afterEach(() => rmSync(workspace, { recursive: true, force: true }));
 
-async function cli(...args: string[]) {
+const cli = (...args: string[]) => invoke(true, ...args);
+
+async function invoke(interactive: boolean, ...args: string[]) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await run(args, {
     cwd: workspace,
     now: () => ++now,
-    interactive: true,
+    interactive,
     env: { UNTILPROVEN_USER: 'reviewer' },
     out: line => out.push(line),
     err: line => err.push(line),
@@ -140,6 +142,71 @@ describe('task criteria at the time of an audit', () => {
     const id = JSON.parse(added.out).criteria[1].id;
     expect((await cli('attest', 'POD-1', id, 'The totals match.')).code).toBe(EXIT.ok);
     expect((await cli('gate', '--closed', '--audit')).code).toBe(EXIT.ok);
+  });
+});
+
+describe('repairing task criteria', () => {
+  it('keeps historical proof on the old wording and requires fresh proof after an edit', async () => {
+    const id = await closedTask();
+    const text = 'The export uses a UTF-8 header';
+    editTask(body => body.replace('The export has a header', text));
+    const replace = await cli('criterion', 'POD-1', text, '--replace', id, '--json');
+    expect(replace.code, replace.err).toBe(EXIT.ok);
+    const next = JSON.parse(replace.out).criteria[0];
+    expect(next.id).not.toBe(id);
+    expect(next).toMatchObject({ text, state: 'unproven', source: 'description', evidence: [] });
+    const history = openLocal(root).store.read();
+    expect(history.criteria.find(c => c.id === id)?.active).toBe(false);
+    expect(history.evidence.some(e => e.criterionId === id)).toBe(true);
+    expect(history.events.some(e => e.type === 'criterion.replaced' && e.data['replaced'] === id)).toBe(true);
+    expect((await cli('gate', 'POD-1', '--audit')).code).toBe(EXIT.notProven);
+    await cli('attest', 'POD-1', next.id, 'I checked the encoding of the exported header.');
+    expect((await cli('gate', 'POD-1', '--audit')).code).toBe(EXIT.ok);
+    editTask(body => body.replace('- ' + text, ''));
+    expect((await cli('gate', 'POD-1', '--audit')).out).toContain('task.criteria_drift');
+  });
+
+  it('keeps the required evidence kind and refuses to reuse a retired id', async () => {
+    await cli('new', 'Export CSV');
+    const add = await cli('criterion', 'POD-1', 'Test the export', '--needs', 'test_run', '--json');
+    const id = JSON.parse(add.out).criteria[0].id;
+    const update = await cli('criterion', 'POD-1', 'Test the CSV export', '--replace', id, '--json');
+    expect(update.code, update.err).toBe(EXIT.ok);
+    expect(JSON.parse(update.out).criteria[0].requiredKind).toBe('test_run');
+    expect((await cli('criterion', 'POD-1', 'Retry', '--replace', id)).code).toBe(EXIT.error);
+  });
+
+  it('lets a reviewer retire a removed requirement and keeps its history', async () => {
+    await closedTask();
+    const text = 'Report tax in the export';
+    editTask(body => body + '\n- ' + text + '\n');
+    const add = await cli('criterion', 'POD-1', text, '--json');
+    const added = JSON.parse(add.out).criteria[1];
+    expect(added.source).toBe('description');
+    const retire = ['criterion', 'POD-1', '--retire', added.id];
+    expect((await cli(...retire)).code).toBe(EXIT.error);
+    editTask(body => body.replace('- ' + text, ''));
+    expect((await invoke(false, ...retire)).code).toBe(EXIT.error);
+    expect((await cli(...retire)).code).toBe(EXIT.ok);
+    expect((await cli('gate', 'POD-1', '--audit')).code).toBe(EXIT.ok);
+    const state = openLocal(root).store.read();
+    expect(state.criteria.find(c => c.id === added.id)?.active).toBe(false);
+    expect(state.events.some(e => e.type === 'criterion.removed' && e.data['criterionId'] === added.id)).toBe(true);
+  });
+
+  it('rejects ambiguous changes and leaves the original proof alone', async () => {
+    const id = await closedTask();
+    const before = readFileSync(join(root, 'state.json'), 'utf8');
+    for (const args of [
+      ['--retire', id, '--needs', 'any'], ['--retire', id, '--replace', id],
+      ['--retire', id, 'New text'], ['New text', '--replace', id],
+      ['New text', '--replace', id, '--replace', id], ['New text', '--replace='],
+    ]) {
+      expect((await cli('criterion', 'POD-1', ...args)).code).toBe(EXIT.error);
+    }
+    expect((await cli('move', 'POD-1', 'todo', '--retire', id)).code).toBe(EXIT.error);
+    expect((await invoke(false, 'criterion', 'POD-1', 'New text', '--replace', id)).code).toBe(EXIT.error);
+    expect(readFileSync(join(root, 'state.json'), 'utf8')).toBe(before);
   });
 });
 

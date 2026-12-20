@@ -24,7 +24,9 @@ Set up and write work
 
 Hold the contract (a person)
   start KEY                         Create the contract from the task's criteria
-  criterion KEY "<text>" [--needs KIND]   Add a criterion
+  criterion KEY "<text>" [--needs KIND] [--replace ID]
+                                    Add or replace a criterion. A change needs new proof
+  criterion KEY --retire ID         Retire a criterion removed from the task file
   attest KEY CRITERION_ID "<statement>" [--sign-key PATH]
                                     Give your word for a criterion
   settings PROJECT [--gate off|warn|bounce] [--independent on|off] [--require-contract on|off]

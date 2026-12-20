@@ -68,6 +68,8 @@ If you commit `.untilproven/` with the code, a pull request shows who accepted w
 | `untilproven list` | Every task and where its proof stands |
 | `untilproven show POD-1` | The contract, with each criterion's id, its evidence and the verdicts |
 | `untilproven criterion POD-1 "The export has a header row" --needs test_run` | Adds a criterion. `--needs` limits it to one kind of evidence |
+| `untilproven criterion POD-1 "The export includes tax" --replace ID` | Replaces a criterion and keeps its evidence kind unless you give `--needs`. The new wording needs fresh proof |
+| `untilproven criterion POD-1 --retire ID` | Retires a requirement while keeping its history. Remove the corresponding line from the task file first |
 | `untilproven review [KEY] [--base REF]` | The evidence that waits for a verdict, with git commit/tree checks and changed test files vs `--base` |
 | `untilproven isolate --allow PATH [--allow PATH] [--commit SHA] -- <cmd...>` | Runs a command offline against selected committed files on Linux. Returns JSON without changing the store |
 | `untilproven verify KEY CRITERION_ID [--kind test_run\|build] [--key KEY] [--sign-key PATH] -- <cmd...>` | Runs a check command independently without persisting raw output, test names, fixtures, or command arguments |
@@ -119,6 +121,8 @@ untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilp
 - `--trusted-keys` requires an independent, signed approval for every active criterion, even when project settings allow self-review or turn off the gate. At least one of those approvals must cover the current set of criteria. Removing a requirement after review can therefore require fresh approval. The gate refuses keyrings inside the store or the Git checkout. Protect the external keyring from edits.
 
 Both `--audit` and `--trusted-keys` block a task if a requirement in the file has no active match, even if someone retired it earlier. They also block a task if a requirement imported from the file disappears or changes wording. Case matters. Extra spaces and checkbox marks do not. You can still keep additional criteria in the contract alone.
+
+If the gate reports `task.criteria_drift`, check the file first. Restore accidental edits. For an intended change, run `untilproven show POD-1` and copy the old criterion ID. Use `criterion` with the new wording and `--replace ID`, or `--retire ID` if the requirement no longer applies. Add new requirements with `criterion` alone. Review fresh evidence and run the gate again.
 
 Any of these options makes an empty selection an error. `UNTILPROVEN_TRUSTED_KEYS` can supply the keyring path. `show` displays the recorded decisions and signature labels. Use the gate above to verify them.
 

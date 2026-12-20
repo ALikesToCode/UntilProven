@@ -9,6 +9,7 @@ import { Caller } from '../services/contracts';
 import { ContractView, CriterionView } from '../services/view';
 import { HOME, LEGACY_HOME, LocalApp, inspectWorkspaceDir, locateRoot, openLocal } from './app';
 import { AuditFinding, auditLocalStore } from './audit';
+import { reviseCriterion } from './criteria';
 import { runDemo } from './demo';
 import { StoreError } from './file-store';
 import { contractLines, evidenceLines, formatAuditLines, usageText } from './format';
@@ -61,6 +62,8 @@ const VALUE_FLAGS = new Set([
   'assignee',
   'criterion',
   'needs',
+  'replace',
+  'retire',
   'reason',
   'gate',
   'independent',
@@ -257,14 +260,30 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
   },
 
   async criterion(ctx) {
-    personOnly(ctx, 'add a criterion');
+    personOnly(ctx, 'edit the contract');
     const key = need(ctx.args, 1, 'the key of the task');
-    const text = need(ctx.args, 2, 'the criterion in quotes');
+    const retire = flag(ctx.args, 'retire');
+    const replace = flag(ctx.args, 'replace');
     const needs = flag(ctx.args, 'needs');
-    if (needs && !(REQUIRED_KINDS as readonly string[]).includes(needs)) throw new UsageError(`--needs takes one of: ${REQUIRED_KINDS.join(', ')}.`);
-    const current = await ctx.app.contracts.view(key, ctx.person);
-    if (!current.exists) await ctx.app.contracts.createContract(key, ctx.person, { withSuggestions: false });
-    const view = await ctx.app.contracts.addCriteria(key, ctx.person, [{ text, requiredKind: needs ?? null }]);
+    if (['retire', 'replace', 'needs'].some(name => (ctx.args.flags.get(name)?.length ?? 0) > 1)) {
+      throw new UsageError('Give each criterion option only once.');
+    }
+    if (needs !== undefined && !(REQUIRED_KINDS as readonly string[]).includes(needs)) {
+      throw new UsageError(`--needs takes one of: ${REQUIRED_KINDS.join(', ')}.`);
+    }
+    let view: ContractView;
+    if (retire !== undefined) {
+      if (replace !== undefined || needs !== undefined || ctx.args.positional.length !== 2 || ctx.args.rest.length) {
+        throw new UsageError('Use criterion KEY --retire ID on its own.');
+      }
+      view = await reviseCriterion(ctx.app, ctx.person, key, retire, null);
+    } else {
+      const input = { text: need(ctx.args, 2, 'the criterion in quotes'), requiredKind: needs };
+      if (ctx.args.positional.length !== 3 || ctx.args.rest.length) throw new UsageError('Give one criterion in quotes.');
+      view = replace !== undefined
+        ? await reviseCriterion(ctx.app, ctx.person, key, replace, input)
+        : await ctx.app.contracts.addCriteria(key, ctx.person, [input]);
+    }
     print(ctx, view, contractLines(view));
     return EXIT.ok;
   },
@@ -685,6 +704,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return result.exitCode === 0 ? EXIT.ok : EXIT.notProven;
     }
     if (has(args, 'allow') || has(args, 'commit')) throw new UsageError('Only isolate takes --allow and --commit.');
+    if (command !== 'criterion' && (has(args, 'replace') || has(args, 'retire'))) {
+      throw new UsageError('Only criterion takes --replace or --retire.');
+    }
     if (command === 'demo') {
       return runDemo(io.out) ? EXIT.ok : EXIT.notProven;
     }
