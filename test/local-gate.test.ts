@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -51,6 +51,27 @@ function editTask(edit: (body: string) => string) {
 }
 
 describe('task criteria at the time of an audit', () => {
+  it('reports a missing task instead of returning an empty successful audit', async () => {
+    const audit = await cli('audit', 'POD-99');
+    expect(audit.code, audit.out).toBe(EXIT.notProven);
+    expect(audit.out).toContain('task.missing_file');
+    expect(audit.out).toContain('POD-99');
+  });
+
+  it('finds an orphaned contract even when another task still passes', async () => {
+    await closedTask();
+    await cli('new', 'Export time', '-c', 'The date uses UTC');
+    expect((await cli('start', 'POD-2')).code).toBe(EXIT.ok);
+    renameSync(taskPath('POD-2'), join(workspace, 'moved.md'));
+    expect((await cli('gate', 'POD-1', '--audit')).code).toBe(EXIT.ok);
+    for (const args of [['gate', '--all', '--audit'], ['audit']]) {
+      const check = await cli(...args);
+      expect(check.code, check.out).toBe(EXIT.notProven);
+      expect(check.out).toContain('task.missing_file');
+      expect(check.out).toContain('POD-2');
+    }
+  });
+
   it.each([
     ['added', (body: string) => body + '\n- Include the VAT rate\n'],
     ['edited', (body: string) => body.replace('a header', 'two headers')],

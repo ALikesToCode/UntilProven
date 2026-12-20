@@ -108,7 +108,7 @@ The server offers `get-context-pack`, `get-done-contract`, `start-done-contract`
 
 Give the gate the task keys you expect, or use one filter (`--all`, `--closed` or `--in-progress`). `--json` prints the result as JSON. The plain `untilproven gate --closed` checks project policy for tasks marked done. It can pass when no tasks are closed.
 
-For a release, keep the expected keys in a reviewer-controlled job. A change to a task's status then cannot take it out of the check.
+For a release, keep the expected keys in a reviewer-controlled job. A change to a task's status then cannot take it out of the check. To check the entire store, use `gate --all --audit`. It also reports contracts whose task files are missing.
 
 ```sh
 untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilproven/reviewers.json"

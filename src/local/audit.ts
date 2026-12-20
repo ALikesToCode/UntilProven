@@ -222,6 +222,9 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
     const task = app.tasks.get(key);
     const contract = state.contracts.find((c) => c.issueId.toUpperCase() === key.toUpperCase()) ?? null;
     const issueId = task?.key ?? contract?.issueId ?? key;
+    if (!task) {
+      add('error', 'task.missing_file', issueId, `No task file was found for ${issueId}. Check the key or restore the file before auditing it.`);
+    }
     const projectId = contract?.projectId ?? (task ? projectIdOf(task.projectKey) : null);
     const settings = projectId ? await app.store.getSettings(projectId) : null;
     const criteria = state.criteria.filter((c) => c.issueId === issueId);

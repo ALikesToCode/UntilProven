@@ -565,7 +565,7 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
     let integrityErrors: AuditFinding[] = [];
     if (keys.length > 0 && (runAudit || verifyGit || trustedKeys)) {
       const report = await auditLocalStore(ctx.app, {
-        keys,
+        keys: has(ctx.args, 'all') ? undefined : keys,
         cwd: ctx.io.cwd,
         trustedKeys,
         strictGit: verifyGit,
@@ -592,11 +592,13 @@ const COMMANDS: Record<string, (ctx: Context) => Promise<number>> = {
       for (const finding of integrityErrors) ctx.io.err(`UntilProven [${finding.code}] ${finding.message}`);
       return HOOK_BLOCK;
     }
+    const reportedKeys = new Set(results.map((r) => r.key.toUpperCase()));
+    const otherErrors = integrityErrors.filter((e) => !e.issueKey || !reportedKeys.has(e.issueKey.toUpperCase()));
     const pass = failed.length === 0 && integrityErrors.length === 0;
     print(ctx, { pass, results, ...(integrityErrors.length > 0 ? { integrityErrors } : {}) }, [
       ...results.map((r) => `${r.pass ? 'PASS' : 'NO  '}  ${r.key}  ${r.reason}`),
-      ...integrityErrors.filter((e) => !e.issueKey).map((e) => `NO    [${e.code}] ${e.message}`),
-      pass ? `Gate: PASS (${results.length} checked).` : `Gate: NO. ${failed.length || integrityErrors.length} check(s) failed.`,
+      ...otherErrors.map((e) => `NO    [${e.code}] ${e.message}`),
+      pass ? `Gate: PASS (${results.length} checked).` : `Gate: NO. ${failed.length + otherErrors.length} check(s) failed.`,
     ]);
     return pass ? EXIT.ok : EXIT.notProven;
   },
