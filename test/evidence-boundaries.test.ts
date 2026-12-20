@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,23 +17,10 @@ import { ProjectService } from '../src/services/project';
 import { ReceiptService } from '../src/services/receipts';
 import { doc, h, ul } from './helpers/adf';
 import { FakeGraph, FakeJira, MemoryStore, issueInfo } from './helpers/fakes';
+import { git } from './helpers/git';
 
 const COMMIT_A = 'a'.repeat(40);
 const COMMIT_B = 'b'.repeat(40);
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test Author',
-      GIT_AUTHOR_EMAIL: 'test@example.invalid',
-      GIT_COMMITTER_NAME: 'Test Author',
-      GIT_COMMITTER_EMAIL: 'test@example.invalid',
-    },
-  }).trim();
-}
 
 describe('core check hardening and reviewer provenance signals', () => {
   const base: CheckInput = {

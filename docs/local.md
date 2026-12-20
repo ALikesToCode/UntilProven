@@ -67,6 +67,7 @@ If you commit `.untilproven/` with the code, a pull request shows who accepted w
 | `untilproven show POD-1` | The contract, with each criterion's id, its evidence and the verdicts |
 | `untilproven criterion POD-1 "The export has a header row" --needs test_run` | Adds a criterion. `--needs` limits it to one kind of evidence |
 | `untilproven review [KEY] [--base REF]` | The evidence that waits for a verdict, with git commit/tree checks and changed test files vs `--base` |
+| `untilproven isolate --allow PATH [--allow PATH] [--commit SHA] -- <cmd...>` | Runs a command offline against selected committed files on Linux. Returns JSON without changing the store |
 | `untilproven verify KEY CRITERION_ID [--kind test_run\|build] [--key KEY] [--sign-key PATH] -- <cmd...>` | Runs a check command independently without persisting raw output, test names, fixtures, or command arguments |
 | `untilproven pipeline-key PROJECT create\|status\|revoke` | Creates, inspects or revokes the project's pipeline receipt key |
 | `untilproven receipt [--key KEY] --file PATH` | Ingests a pipeline receipt JSON using the project's pipeline key |
@@ -134,6 +135,47 @@ Claude Code lets the agent stop after a Stop hook has held it eight times in a r
 An agent can use the five tools to read the task, see the criteria and rejection reasons, and submit evidence. It has no tool to accept a claim. Its shell may have much wider access. An agent running under your OS account can read the same files and edit anything you can edit. A second directory, a terminal prompt or a different `--as` name cannot separate those permissions.
 
 Give the agent the requirements and useful feedback. Keep hidden tests, expected answers and credentials in a separate account or isolated CI job. Treat a copied log or a claimed pass count as a lead to check. Review changed tests with `untilproven review POD-1 --base origin/main` before relying on a result.
+
+## Keep private assertions outside the program
+
+Use a separate reviewer account or CI runner with a trusted copy of UntilProven. On Linux, `isolate` needs Git and Bubblewrap at `/usr/bin/git` and `/usr/bin/bwrap`, with user namespaces enabled. It stops if isolation fails. You can try it without a task or store.
+
+```sh
+untilproven isolate --allow README.md -- wc -l README.md
+```
+
+Each `--allow` names a file or directory relative to the repository root. The command reads regular files from Git HEAD under `/work`. Local edits and untracked files stay out. The selection rejects hidden entries, links, submodules and common key filenames. Check the contents yourself before sharing a directory. Set `--commit` to the full revision you reviewed to refuse a different HEAD.
+
+The child has read-only source and system tools, a fresh environment, a private temporary directory and no external network. It receives the arguments you pass. Keep expected answers, keys and private tests outside the selection and arguments. Other processes running under your account retain their usual permissions. Use a dedicated runner for untrusted work that needs stronger resource limits or a separate kernel.
+
+For example, suppose `app.cjs` adds two numbers. Save this test on the reviewer machine outside the proposed checkout. Only the two inputs reach the program. The reviewer compares the answer, so a program that prints a passing test count fails this check.
+
+```js
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+
+test('adds two numbers', () => {
+  const { REVIEW_CLI, REVIEW_COMMIT } = process.env;
+  assert.ok(REVIEW_CLI && REVIEW_COMMIT);
+  const output = execFileSync(REVIEW_CLI, [
+    'isolate', '--commit', REVIEW_COMMIT, '--allow', 'app.cjs',
+    '--', 'node', 'app.cjs', '8', '5',
+  ], { encoding: 'utf8' });
+  const result = JSON.parse(output);
+  assert.equal(result.commit, REVIEW_COMMIT);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout.trim(), '13');
+});
+```
+
+Set `REVIEW_CLI` to the trusted executable's absolute path and `REVIEW_COMMIT` to the expected commit from the review. Run the test with `verify` as shown below. Its assertions decide whether the output is right. Keep the test runner and its logs private.
+
+```sh
+untilproven verify POD-1 CRITERION_ID --kind test_run -- node --test --test-reporter=tap /checks/add.test.mjs
+```
+
+`isolate` prints one JSON object containing `commit`, `exitCode`, `stdout` and `stderr`. Treat these streams as untrusted data. The command exits 0 on success, 1 for a failed program and 2 for a setup or execution error. The limits are 4096 files, 32 MiB of source, 64 MiB of temporary space, 60 seconds and 1 MiB of captured output. A successful exit records no approval.
 
 ## Run an independent check
 

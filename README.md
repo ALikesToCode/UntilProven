@@ -66,7 +66,7 @@ For a release, name the expected task and verify its approvals against a keyring
 untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilproven/reviewers.json"
 ```
 
-An agent with shell access under your account can read your files, including hidden tests and private keys. Run private checks in a separate environment. The [local guide](docs/local.md#what-an-agent-can-read) shows how to run a check, sign a review and keep those permissions separate.
+An agent with shell access under your account can read your files, including hidden tests and private keys. Keep private checks in a separate environment. On Linux, a reviewer can use [`untilproven isolate`](docs/local.md#keep-private-assertions-outside-the-program) to run selected files from a commit offline and check the output against a private answer.
 
 ## In Jira
 

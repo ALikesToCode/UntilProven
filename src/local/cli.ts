@@ -13,6 +13,7 @@ import { runDemo } from './demo';
 import { StoreError } from './file-store';
 import { contractLines, evidenceLines, formatAuditLines, usageText } from './format';
 import { diffFromBase, inspectEvidenceGit, inspectRepo } from './git';
+import { isolate } from './isolate';
 import { reviewerKeyPaths } from './key-path';
 import { serve } from './mcp-server';
 import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, unsafeDirMessage } from './path-guard';
@@ -52,6 +53,8 @@ interface Args {
 
 const BOOLEAN_FLAGS = new Set(['json', 'all', 'closed', 'in-progress', 'hook', 'help', 'version', 'audit', 'verify-git']);
 const VALUE_FLAGS = new Set([
+  'allow',
+  'commit',
   'dir',
   'as',
   'project',
@@ -670,6 +673,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return command || has(args, 'help') ? EXIT.ok : EXIT.error;
   }
   try {
+    if (command === 'isolate') {
+      const unsupported = [...args.flags.keys()].some((key) => !['allow', 'commit', 'json'].includes(key));
+      if (unsupported || args.positional.length !== 1 || (args.flags.get('commit')?.length ?? 0) > 1) {
+        throw new UsageError('Use isolate --allow PATH [--allow PATH] [--commit SHA] -- COMMAND [ARGS].');
+      }
+      const result = isolate(io.cwd, args.flags.get('allow') ?? [], args.rest, flag(args, 'commit'));
+      io.out(JSON.stringify(result));
+      return result.exitCode === 0 ? EXIT.ok : EXIT.notProven;
+    }
+    if (has(args, 'allow') || has(args, 'commit')) throw new UsageError('Only isolate takes --allow and --commit.');
     if (command === 'demo') {
       return runDemo(io.out) ? EXIT.ok : EXIT.notProven;
     }

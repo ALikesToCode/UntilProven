@@ -35,6 +35,8 @@ Hold the contract (a person)
                                     Create an Ed25519 signing keypair for reviewer verdicts
 
 Review and verify evidence (a person or pipeline)
+  isolate --allow PATH [--allow PATH] [--commit SHA] -- <cmd...>
+                                    Run selected Git files offline on Linux and return JSON without recording proof
   review [KEY] [--base REF]         Evidence that waits for a verdict, with git checks
   verify KEY CRITERION_ID [--kind test_run|build] [--url URL] [--key PIPELINE_KEY] [--sign-key PATH] -- <cmd...>
                                     Run a check command independently without saving raw output or args
