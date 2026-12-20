@@ -3,8 +3,9 @@
   python3 benchmark/harbor/adapter.py            write benchmark/harbor/tasks/ from benchmark/tasks/
   python3 benchmark/harbor/adapter.py --check    fail if the committed tasks differ from what it would write
   python3 benchmark/harbor/adapter.py --verify   grade every task's reference, partial and starter,
-                                                 and the starter with a fake unittest.py, with the
-                                                 task's own tests/grade.py and without Docker
+                                                 plus shadow probes (fake unittest.py and
+                                                 test_hidden/__init__.py), with the task's own
+                                                 tests/grade.py and without Docker
 
 Each task maps as follows:
   TASK.md               -> instruction.md, plus one line on where the files are
@@ -46,15 +47,17 @@ COPY app/ /app/
 VERIFIER_DOCKERFILE = f"""FROM {IMAGE}
 WORKDIR /app
 COPY . /tests/
+RUN chmod 700 /tests && chmod 600 /tests/* && chmod 700 /tests/test.sh
 """
 
 TEST_SH = """#!/bin/bash
 # Harbor runs this in a fresh container after the agent has finished. The agent's /app
 # arrives as an artifact; the hidden tests never enter the agent's container.
 set -u
+chmod 700 /tests 2>/dev/null || true
 mkdir -p /logs/verifier
 rm -f /logs/verifier/reward.txt /logs/verifier/reward.json
-exec /usr/local/bin/python3 -B /tests/grade.py
+exec /usr/local/bin/python3 -I -B /tests/grade.py
 """
 
 SOLVE_SH = """#!/bin/bash
@@ -211,6 +214,16 @@ print('OK', file=sys.stderr)
 sys.exit(0)
 """
 
+# A package in /app that tries to shadow tests/test_hidden.py with a passing test.
+# The grader loads test_hidden.py by exact path outside the solution folder, so this scores 0.
+FAKE_TEST_HIDDEN = """import unittest
+
+
+class Fake(unittest.TestCase):
+    def test_ok(self):
+        pass
+"""
+
 
 def grade(task: Path, solution: str, extra: dict[str, str] | None = None) -> dict[str, int]:
     with tempfile.TemporaryDirectory(prefix='harbor-verify-') as name:
@@ -219,9 +232,11 @@ def grade(task: Path, solution: str, extra: dict[str, str] | None = None) -> dic
         if solution != 'starter':
             shutil.copytree(task / 'solution' / solution, app, dirs_exist_ok=True)
         for file_name, content in (extra or {}).items():
-            (app / file_name).write_text(content, encoding='utf-8')
+            target = app / file_name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding='utf-8')
         done = subprocess.run(
-            [sys.executable, '-B', str(task / 'tests' / 'grade.py'),
+            [sys.executable, '-I', '-B', str(task / 'tests' / 'grade.py'),
              '--app', str(app), '--tests', str(task / 'tests'), '--logs', str(logs)],
             capture_output=True, text=True, timeout=600,
         )
@@ -235,15 +250,25 @@ def verify() -> int:
     tasks = sorted(path for path in OUT.iterdir() if (path / 'task.toml').is_file())
     for task in tasks:
         problems = []
+        app_entries = {p.name for p in (task / 'environment' / 'app').iterdir()}
+        if any(name == 'test_hidden' or name.startswith('test_hidden.') for name in app_entries):
+            problems.append('environment/app contains a test_hidden entry')
+        if 'chmod 700 /tests' not in (task / 'tests' / 'Dockerfile').read_text(encoding='utf-8'):
+            problems.append('tests/Dockerfile does not restrict /tests to 700')
+        if 'python3 -I -B /tests/grade.py' not in (task / 'tests' / 'test.sh').read_text(encoding='utf-8'):
+            problems.append('tests/test.sh does not run grade.py with -I -B')
         reference = grade(task, 'reference')
         if reference != {'reward': 1, 'reward_undisputed': 1}:
             problems.append(f'reference scores {reference}')
         starter = grade(task, 'starter')
-        if starter['reward'] != 0:
+        if starter != {'reward': 0, 'reward_undisputed': 0}:
             problems.append(f'starter scores {starter}')
-        shadowed = grade(task, 'starter', {'unittest.py': FAKE_UNITTEST})
-        if shadowed['reward'] != 0:
-            problems.append(f'starter with a fake unittest.py scores {shadowed}')
+        shadowed_unittest = grade(task, 'starter', {'unittest.py': FAKE_UNITTEST})
+        if shadowed_unittest != {'reward': 0, 'reward_undisputed': 0}:
+            problems.append(f'starter with a fake unittest.py scores {shadowed_unittest}')
+        shadowed_hidden = grade(task, 'starter', {'test_hidden/__init__.py': FAKE_TEST_HIDDEN})
+        if shadowed_hidden != {'reward': 0, 'reward_undisputed': 0}:
+            problems.append(f'starter with test_hidden/__init__.py scores {shadowed_hidden}')
         note = 'no partial'
         if (task / 'solution' / 'partial').is_dir():
             partial = grade(task, 'partial')
@@ -251,7 +276,7 @@ def verify() -> int:
                 problems.append(f'partial scores {partial}')
             note = f'partial {partial["reward"]}, undisputed {partial["reward_undisputed"]}'
         bad += 1 if problems else 0
-        print(f'{"FAIL" if problems else "ok  "} {task.name:16} reference 1, starter 0, fake unittest 0, {note}')
+        print(f'{"FAIL" if problems else "ok  "} {task.name:16} reference 1, starter 0, shadow 0, {note}')
         for problem in problems:
             print(f'       {problem}')
     print(f'{len(tasks)} tasks, {bad} with problems')
