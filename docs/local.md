@@ -113,7 +113,7 @@ untilproven gate POD-1 --audit --verify-git --trusted-keys "$HOME/.config/untilp
 
 - `--audit` checks evidence, decisions and settings against the events in the store. `untilproven audit POD-1 --base origin/main` also lists changed test files and warns about differences between task text and the contract.
 - `--verify-git` requires a clean Git checkout apart from store changes. Test runs and builds that prove a criterion must cite a commit that resolves to `HEAD`.
-- `--trusted-keys` requires an independent, signed approval for every active criterion, even when project settings allow self-review or turn off the gate. At least one of those approvals must cover the current set of criteria. Removing a requirement after review can therefore require fresh approval. The gate refuses keyrings inside the store. Keep the public keyring outside the branch and protect it from edits.
+- `--trusted-keys` requires an independent, signed approval for every active criterion, even when project settings allow self-review or turn off the gate. At least one of those approvals must cover the current set of criteria. Removing a requirement after review can therefore require fresh approval. The gate refuses keyrings inside the store or the Git checkout. Protect the external keyring from edits.
 
 Any of these options makes an empty selection an error. `UNTILPROVEN_TRUSTED_KEYS` can supply the keyring path. `show` displays the recorded decisions and signature labels. Use the gate above to verify them.
 
@@ -152,7 +152,7 @@ With a valid project key, `verify` compares Git before and after the command. A 
 
 ## Sign a review
 
-On a reviewer account, create the key once. The two paths must be different and unused. Keep the private file away from the agent and any untrusted test process. Give the release job a protected copy of the public keyring. Use a separate key per project.
+On a reviewer account, create the key once. Choose two different, unused paths outside the checkout and the store. Keep the private file away from the agent and any untrusted test process. Give the release job a protected copy of the public keyring. Use a separate key per project.
 
 ```sh
 untilproven keygen --out "$HOME/.config/untilproven/reviewer.key" --pub "$HOME/.config/untilproven/reviewers.json"

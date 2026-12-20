@@ -432,6 +432,33 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect(behindGate.out).toContain('1 commit ahead');
   });
 
+  it('refuses key material in the proposed checkout, even through a symlink or missing parent', async () => {
+    const { criterionId } = await setupTask();
+    const key = join(externalDir, 'reviewer.key');
+    const ring = join(externalDir, 'trusted.json');
+    const alias = join(externalDir, 'proposal');
+    symlinkSync(workDir, alias, 'dir');
+    const unsafe = join(alias, 'new', 'reviewer.key');
+    expect((await cli(['keygen', '--out', unsafe, '--pub', ring])).code).toBe(EXIT.error);
+    expect(existsSync(join(workDir, 'new'))).toBe(false);
+    expect(existsSync(ring)).toBe(false);
+    expect((await cli(['keygen', '--out', key, '--pub', 'trusted.json'])).code).toBe(EXIT.error);
+    expect(existsSync(key)).toBe(false);
+    expect((await cli(['keygen', '--out', key, '--pub', ring])).code).toBe(EXIT.ok);
+
+    writeFileSync(join(workDir, 'keys.json'), readFileSync(ring));
+    symlinkSync(ring, join(workDir, 'external.json'));
+    for (const path of ['keys.json', 'external.json', join(alias, 'keys.json')]) {
+      const gate = await cli(['gate', 'POD-1', '--trusted-keys', path]);
+      expect(gate.code).toBe(EXIT.error);
+      expect(gate.err).toContain('outside the Git checkout');
+      expect((await cli(['audit', 'POD-1'], { env: { UNTILPROVEN_TRUSTED_KEYS: path } })).code).toBe(EXIT.error);
+    }
+    symlinkSync(key, join(workDir, 'private.key'));
+    const sign = await cli(['verify', 'POD-1', criterionId, '--key', 'unused', '--sign-key', 'private.key', '--', 'unused']);
+    expect(sign.err).toContain('outside the Git checkout');
+  });
+
   it('keeps existing key files intact and refuses overlapping keygen destinations before writing', async () => {
     const key = join(externalDir, 'reviewer.key');
     const ring = join(externalDir, 'trusted.json');

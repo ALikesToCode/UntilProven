@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PodError, errorLine } from '../core/errors';
@@ -13,8 +13,9 @@ import { runDemo } from './demo';
 import { StoreError } from './file-store';
 import { contractLines, evidenceLines, formatAuditLines, usageText } from './format';
 import { diffFromBase, inspectEvidenceGit, inspectRepo } from './git';
+import { reviewerKeyPaths } from './key-path';
 import { serve } from './mcp-server';
-import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, isInsideOrEqual, unsafeDirMessage } from './path-guard';
+import { UnsafePathError, assertSafeStoreDir, ensureSafeStoreDir, unsafeDirMessage } from './path-guard';
 import { VerdictSigner, generateSigningKeyPair, loadPrivateKey, loadTrustedKeys, signVerdict, writeKeyFiles } from './signing';
 import { STATUSES, STATUS_NAME, TASK_KEY, TaskStatus } from './tasks';
 import { runLocalVerification } from './verify';
@@ -164,7 +165,7 @@ function signedEvidenceMap(app: LocalApp, issueId: string): Map<string, string> 
   return out;
 }
 
-function commandSigner(command: string, args: Args, io: Io, signed: Map<string, string>): VerdictSigner | undefined {
+function commandSigner(command: string, args: Args, io: Io, signed: Map<string, string>, root: string): VerdictSigner | undefined {
   if (!['accept', 'reject', 'attest', 'receipt', 'verify'].includes(command)) return;
   const raw = (flag(args, 'sign-key') ?? io.env['UNTILPROVEN_SIGNING_KEY'])?.trim();
   if (raw === undefined) return;
@@ -174,7 +175,7 @@ function commandSigner(command: string, args: Args, io: Io, signed: Map<string, 
     return;
   }
   if (command !== 'receipt') personOnly({ io }, 'sign a verdict');
-  const key = loadPrivateKey(raw.startsWith('-----BEGIN ') ? raw : resolve(io.cwd, raw));
+  const key = loadPrivateKey(raw.startsWith('-----BEGIN ') ? raw : reviewerKeyPaths(io.cwd, root)(raw, '--sign-key'));
   return (criterion, evidence, verdict, criteria) => {
     const signature = signVerdict(criterion, evidence, verdict, criteria, key, (io.now ?? Date.now)());
     signed.set(verdict.id, signature.keyId);
@@ -186,16 +187,7 @@ function loadExternalTrustedKeys(ctx: Context) {
   const raw = (flag(ctx.args, 'trusted-keys') ?? ctx.io.env['UNTILPROVEN_TRUSTED_KEYS'])?.trim();
   if (raw === undefined) return null;
   if (!raw) throw new UsageError('Give a keyring with --trusted-keys PATH or unset UNTILPROVEN_TRUSTED_KEYS.');
-  const resolved = resolve(ctx.io.cwd, raw);
-  const target = realpathSync(resolved);
-  if (isInsideOrEqual(resolve(ctx.app.root), resolved) || isInsideOrEqual(realpathSync(ctx.app.root), target)) {
-    throw new UsageError('Refusing --trusted-keys inside the .untilproven store folder: keep trusted public keys outside the writable store.');
-  }
-  const repo = inspectRepo(ctx.io.cwd);
-  if (repo && (isInsideOrEqual(repo.root, resolved) || isInsideOrEqual(realpathSync(repo.root), target))) {
-    ctx.io.err('Warning: trusted keys file is inside the git checkout. In CI, load trusted keys from outside the untrusted branch.');
-  }
-  return loadTrustedKeys(target);
+  return loadTrustedKeys(reviewerKeyPaths(ctx.io.cwd, ctx.app.root)(raw, '--trusted-keys'));
 }
 
 async function findEvidence(ctx: Context, evidenceId: string): Promise<string> {
@@ -693,12 +685,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (!outPath) throw new UsageError('Give where to write the private key with --out PATH (store it outside the repository).');
       const pubPath = flag(args, 'pub');
       const name = flag(args, 'name') ?? (flag(args, 'as') ?? io.env['UNTILPROVEN_USER'] ?? io.env['POD_USER'] ?? userInfo().username).trim();
+      const given = flag(args, 'dir') ?? io.env['UNTILPROVEN_DIR']?.trim();
+      const found = given ? null : locateRoot(io.cwd);
+      const store = found?.kind === 'current' || found?.kind === 'legacy' ? found.path : undefined;
+      const check = reviewerKeyPaths(io.cwd, given ? resolve(io.cwd, given) : store);
+      const out = check(outPath, '--out');
+      const pub = pubPath ? check(pubPath, '--pub') : undefined;
       const pair = generateSigningKeyPair(name || undefined);
-      const written = writeKeyFiles(resolve(io.cwd, outPath), pair, pubPath ? resolve(io.cwd, pubPath) : undefined);
-      const repo = inspectRepo(io.cwd);
-      if (repo && isInsideOrEqual(resolve(repo.root), written.privatePath)) {
-        io.err('Warning: the private key is inside the git repository. Move it outside the repo and outside any environment the coding agent can read.');
-      }
+      const written = writeKeyFiles(out, pair, pub);
       if (has(args, 'json')) {
         io.out(JSON.stringify({ keyId: pair.keyId, privatePath: written.privatePath, publicPath: written.publicPath, trustedKeyEntry: pair.entry }, null, 2));
       } else {
@@ -762,7 +756,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key) && !TASK_KEY.test(key)) throw new UsageError(`${key} is not a task key.`);
     }
     const signed = new Map<string, string>();
-    const app = openLocal(root, io.now, commandSigner(command, args, io, signed));
+    const app = openLocal(root, io.now, commandSigner(command, args, io, signed, root));
     return await handler({ app, args, io, signed, person: { accountId: who, via: 'ui' }, json: has(args, 'json') });
   } catch (error) {
     if (error instanceof UsageError || error instanceof UnsafePathError) {
