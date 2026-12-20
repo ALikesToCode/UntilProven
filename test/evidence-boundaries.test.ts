@@ -458,6 +458,44 @@ describe('local verification privacy, authority separation, git checks, and sign
     expect((await cli(['gate', 'POD-1', '--verify-git'])).code).toBe(EXIT.ok);
   });
 
+  it.each(['assume-unchanged', 'skip-worktree'])('refuses a clean result when Git hides edits under %s', async (flag) => {
+    const { criterionId } = await setupTask();
+    const key = JSON.parse((await cli(['pipeline-key', 'POD', 'create', '--json'])).out).key as string;
+    const verify = ['verify', 'POD-1', criterionId, '--key', key, '--', process.execPath, '-e', "console.log('# pass 4\\n# fail 0')"];
+    const gate = ['gate', 'POD-1', '--verify-git'];
+    expect((await cli(verify)).code).toBe(EXIT.ok);
+    expect((await cli(gate)).code).toBe(EXIT.ok);
+    git(workDir, 'update-index', '--' + flag, 'app.js');
+    writeFileSync(join(workDir, 'app.js'), 'export const add = () => 0;\n');
+    expect(git(workDir, 'status', '--porcelain', '--', 'app.js')).toBe('');
+    const before = git(workDir, 'ls-files', '-v', 'app.js');
+    for (const args of [gate, verify]) {
+      const blocked = await cli(args);
+      expect(blocked.code).toBe(EXIT.error);
+      expect(blocked.err).toContain(flag);
+    }
+    expect(git(workDir, 'ls-files', '-v', 'app.js')).toBe(before);
+    expect(openLocal(join(workDir, '.untilproven')).store.read().evidence).toHaveLength(1);
+  });
+
+  it('counts edits to a submodule even when its status is hidden in the parent repository', () => {
+    const library = join(workDir, 'library');
+    mkdirSync(library);
+    git(library, 'init');
+    writeFileSync(join(library, 'math.js'), 'export const value = 1;\n');
+    git(library, 'add', 'math.js');
+    git(library, 'commit', '-m', 'Add a library');
+    writeFileSync(join(workDir, '.gitmodules'), '[submodule "library"]\n\tpath = library\n\tignore = all\n');
+    git(workDir, 'add', '.gitmodules');
+    git(workDir, 'update-index', '--add', '--cacheinfo', '160000', git(library, 'rev-parse', 'HEAD'), 'library');
+    git(workDir, 'commit', '-m', 'Use the library');
+    expect(inspectRepo(workDir)?.dirty).toBe(false);
+    writeFileSync(join(library, 'math.js'), 'export const value = 2;\n');
+    expect(git(workDir, 'status', '--porcelain')).toBe('');
+    expect(inspectRepo(workDir)?.changedCodeFiles).toEqual(['library']);
+    expect(diffFromBase(workDir, 'HEAD')?.codeFiles).toEqual(['library']);
+  });
+
   it('counts a test moved into the store as a code change and preserves unusual file names', async () => {
     const { head } = await setupTask();
     git(workDir, 'mv', 'tests/app.test.js', '.untilproven/moved.js');

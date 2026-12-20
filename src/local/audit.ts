@@ -15,7 +15,7 @@ import {
 } from '../core/proof';
 import { NO_CRITERION } from '../services/receipts';
 import { LocalApp } from './app';
-import { BaseDiffSummary, GitRepoState, diffFromBase, inspectEvidenceGit, inspectRepo } from './git';
+import { BaseDiffSummary, GitRepoState, diffFromBase, inspectEvidenceGit, inspectRepo, requireVisibleChanges } from './git';
 import { markdownToAdf } from './markdown';
 import { TrustedKeyEntry, activeCriteriaDigest, verifyVerdictSignature } from './signing';
 import { projectIdOf } from './tasks';
@@ -204,6 +204,7 @@ export async function auditLocalStore(app: LocalApp, options: AuditOptions): Pro
   // 4. Per-task drift, closed-without-proof, signatures on proving verdicts, and git checks
   const repo: GitRepoState | null = inspectRepo(options.cwd);
   if (options.strictGit && !repo?.head) throw new PodError('invalid', '--verify-git requires a Git checkout with a readable HEAD commit.');
+  if (options.strictGit && repo) requireVisibleChanges(repo.root);
   const baseDiff = repo && options.baseRef ? diffFromBase(repo.root, options.baseRef) : null;
   if (options.baseRef != null && !baseDiff) {
     add('error', 'git.invalid_base', null, `Base git ref "${options.baseRef}" could not be resolved.`);

@@ -49,12 +49,13 @@ export function isStoreFilePath(filePath: string): boolean {
   return STORE_FILE.test(filePath.replace(/\\/g, '/'));
 }
 
-function runGit(cwd: string, args: string[]): string | null {
+function runGit(cwd: string, args: string[], maxBuffer = 1024 * 1024): string | null {
   try {
     return execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer,
       timeout: 10_000,
     });
   } catch {
@@ -64,9 +65,19 @@ function runGit(cwd: string, args: string[]): string | null {
 
 function statusEntries(root: string): string[] {
   // Count a rename as a deletion and an addition, even when one end is in the store.
-  const output = runGit(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']);
+  const output = runGit(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none']);
   if (output === null) throw new PodError('invalid', 'Could not read git status. Check the index before retrying.');
   return output.split('\0').filter(Boolean);
+}
+
+/** A clean status cannot rule out edits when Git has been told to skip tracked paths. */
+export function requireVisibleChanges(root: string): void {
+  const index = runGit(root, ['ls-files', '--cached', '-v', '-z'], 32 * 1024 * 1024);
+  if (index === null) throw new PodError('invalid', 'Could not check the Git index for hidden changes.');
+  for (const entry of index.split('\0')) {
+    if (!/^[a-zS] /.test(entry) || isStoreFilePath(entry.slice(2))) continue;
+    throw new PodError('invalid', 'Git can hide edits on this checkout. Use a full checkout without assume-unchanged or skip-worktree flags.');
+  }
 }
 
 /** Inspects the git repository containing `cwd`, or returns null when not in a git worktree. */
@@ -101,6 +112,7 @@ export function inspectRepo(cwd: string): GitRepoState | null {
  * and `.proof-of-done/`). Snapshots detect changes that persist until the command exits.
  */
 export function workingTreeDigest(repoRoot: string): string | null {
+  requireVisibleChanges(repoRoot);
   const head = runGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'])?.trim() ?? '';
   const codeStatus = statusEntries(repoRoot).filter((entry) => !isStoreFilePath(entry.slice(3))).join('\0');
   const paths = ['--no-ext-diff', '--no-textconv', '--', '.', ':!.untilproven', ':!.proof-of-done'];
@@ -139,7 +151,7 @@ export function diffFromBase(repoRoot: string, baseRef: string): BaseDiffSummary
   const baseCommit = baseOut?.trim().toLowerCase() ?? '';
   if (!COMMIT_ID.test(baseCommit)) return null;
 
-  const trackedOut = runGit(repoRoot, ['diff', '--name-only', '-z', '--no-renames', baseCommit, '--']);
+  const trackedOut = runGit(repoRoot, ['diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', baseCommit, '--']);
   const untrackedOut = runGit(repoRoot, ['ls-files', '-z', '--others', '--exclude-standard']);
   if (trackedOut === null || untrackedOut === null) throw new PodError('invalid', 'Could not list changes against the requested Git base.');
   const files = new Set([...trackedOut.split('\0'), ...untrackedOut.split('\0')].filter(Boolean));
