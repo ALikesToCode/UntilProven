@@ -55,7 +55,9 @@ assignee: dana
 - Release notes are updated
 ```
 
-The file name is the key. `status` is `todo`, `in-progress` or `done`. Write a task in any editor. The commands add `created` and `status-changed` dates. A file without them counts as created, and as closed if it says `done`, when the file was last changed. The app reads criteria from a list under a heading or a label such as "Acceptance criteria", "Definition of done" or "Done when", the same way the Jira app reads a description.
+The file name is the key. Set `status` to `todo`, `in-progress` or `done`. A missing status defaults to `todo`. If the status is blank, unknown or repeated, the command names the file and stops. This keeps a typo from hiding work from `gate --closed` or `gate --in-progress`.
+
+Write a task in any editor. The commands add `created` and `status-changed` dates. A file without them counts as created, and as closed if it says `done`, when the file was last changed. The app reads criteria from a list under a heading or a label such as "Acceptance criteria", "Definition of done" or "Done when", the same way the Jira app reads a description.
 
 If you commit `.untilproven/` with the code, a pull request shows who accepted what. Everyone who can read the checkout can read the task files and `state.json`. For private records, use a store the agent cannot access.
 

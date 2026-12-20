@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
+import { PodError } from '../core/errors';
 import { UnsafePathError, assertSafeStoreDir, assertSafeStoreFile, ensureSafeStoreDir, replaceStoreFile, unsafeFileMessage } from './path-guard';
 
 /**
@@ -44,13 +45,15 @@ export interface Task {
   statusChanged: number | null;
 }
 
-const FRONT = /^---\n([\s\S]*?)\n---\n?/;
+const FRONT = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/;
 
-const toStatus = (raw: string | undefined): TaskStatus => {
-  const value = (raw ?? '').toLowerCase().replace(/[\s_]+/g, '-');
+const toStatus = (key: string, raw: string | undefined): TaskStatus => {
+  if (raw === undefined) return 'todo';
+  const value = raw.toLowerCase().replace(/[\s_]+/g, '-');
+  if (value === 'todo' || value === 'to-do') return 'todo';
   if (value === 'done' || value === 'closed') return 'done';
   if (value === 'in-progress' || value === 'doing' || value === 'started') return 'in-progress';
-  return 'todo';
+  throw new PodError('invalid', `tasks/${key}.md has an invalid status. Use todo, in-progress or done.`);
 };
 
 const toTime = (raw: string | undefined): number | null => {
@@ -64,17 +67,25 @@ const toTime = (raw: string | undefined): number | null => {
  * for when the task was created, and for when it was closed if it says `status: done`.
  */
 export function parseTask(key: string, source: string, fileTime: number): Task {
-  const text = source.replace(/\r\n?/g, '\n');
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const fields: Record<string, string> = {};
   const front = FRONT.exec(text);
+  if (!front && /^---[ \t]*\n/.test(text) && /^\s*status\s*:/im.test(text)) {
+    throw new PodError('invalid', `tasks/${key}.md has an unfinished header. End the status section with --- on its own line.`);
+  }
   for (const line of (front?.[1] ?? '').split('\n')) {
-    const field = /^([A-Za-z][A-Za-z-]*):\s*(.*)$/.exec(line);
-    if (field) fields[field[1]!.toLowerCase()] = field[2]!.trim();
+    const field = /^([A-Za-z][A-Za-z-]*)\s*:\s*(.*)$/.exec(line.trim());
+    if (!field) continue;
+    const name = field[1]!.toLowerCase();
+    if (name === 'status' && fields[name] !== undefined) {
+      throw new PodError('invalid', `tasks/${key}.md has more than one status. Keep a single status field.`);
+    }
+    fields[name] = field[2]!.trim();
   }
   const rest = front ? text.slice(front[0].length) : text;
   const title = /^\s*#\s+(.+?)\s*$/m.exec(rest);
   const body = title ? rest.slice(rest.indexOf(title[0]) + title[0].length) : rest;
-  const status = toStatus(fields['status']);
+  const status = toStatus(key, fields['status']);
   const created = toTime(fields['created']) ?? fileTime;
   return {
     key,
