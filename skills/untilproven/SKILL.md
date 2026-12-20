@@ -26,13 +26,13 @@ Asked what is left in a whole project, call `list-unproven-work` with the projec
 
 ## Evidence
 
-Evidence records something you ran or made in this session. Copy its numbers from the output.
+Evidence records something you ran or made in this session. Copy its numbers from the output. Copied output is your self-reported claim, not independent proof — a person or pipeline still reviews or re-runs it against the actual commit.
 
 Every piece needs `criterionId`, `kind`, and a `summary` of one or two sentences on what it shows about that criterion. Add `agentName` so the team can see which agent sent it.
 
 | `kind` | Send | The app turns it away when |
 | --- | --- | --- |
-| `test_run` | `passed` and `failed`, the `commit`, and an `excerpt` of the output that opens with the command, as in `$ npm test` | a test failed, no test passed, or a count is missing |
+| `test_run` | `passed` and `failed`, the `commit` (7–64 hex chars), and an `excerpt` of the output that opens with the command, as in `$ npm test` | a test failed, no test passed, a count is missing, the commit id is malformed (or omitted when the pipeline tracks commits), or the excerpt shows failing tests |
 | `build` | `status` with the result, and a `url` or a `commit` | the result is not a pass, or the build has neither a link nor a commit |
 | `pull_request` | `url` and `status`, such as `open` or `merged` | the link is missing or is not a pull request, or the pull request was closed without merging |
 | `document` | `url` | there is no link |
