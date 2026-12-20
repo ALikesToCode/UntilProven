@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -384,6 +384,26 @@ describe('local verification privacy, authority separation, git checks, and sign
     const behindGate = await cli(['gate', 'POD-1', '--verify-git']);
     expect(behindGate.code).toBe(EXIT.notProven);
     expect(behindGate.out).toContain('1 commit ahead');
+  });
+
+  it('keeps existing key files intact and refuses overlapping keygen destinations before writing', async () => {
+    const key = join(externalDir, 'reviewer.key');
+    const ring = join(externalDir, 'trusted.json');
+    const create = (out: string, pub: string) => cli(['keygen', '--out', out, '--pub', pub]);
+    expect((await create(key, key)).code).toBe(EXIT.error);
+    expect(existsSync(key)).toBe(false);
+    const alias = join(workDir, 'key-dir');
+    symlinkSync(externalDir, alias, 'dir');
+    expect((await create(key, join(alias, 'reviewer.key'))).code).toBe(EXIT.error);
+    expect(existsSync(key)).toBe(false);
+
+    writeFileSync(ring, 'existing keyring');
+    expect((await create(key, ring)).code).toBe(EXIT.error);
+    expect(readFileSync(ring, 'utf8')).toBe('existing keyring');
+    expect(existsSync(key)).toBe(false);
+    expect((await create(ring, key)).code).toBe(EXIT.error);
+    expect(readFileSync(ring, 'utf8')).toBe('existing keyring');
+    expect(existsSync(key)).toBe(false);
   });
 
   it('enforces Ed25519 signed verdicts and catches direct state.json tampering including gateMode=off bypasses', async () => {

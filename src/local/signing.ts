@@ -1,7 +1,6 @@
 import { KeyObject, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, resolve } from 'node:path';
 import { PodError } from '../core/errors';
 import { Criterion, Evidence, Verdict } from '../core/types';
 
@@ -122,13 +121,20 @@ export function writeKeyFiles(
   publicKeyPath?: string,
 ): { privatePath: string; publicPath: string | null } {
   const resolvedPrivate = resolve(privateKeyPath);
-  mkdirSync(dirname(resolvedPrivate), { recursive: true });
+  const resolvedPublic = publicKeyPath ? resolve(publicKeyPath) : null;
+  const destinations = new Set<string>();
+  for (const path of [resolvedPrivate, resolvedPublic]) {
+    if (!path) continue;
+    mkdirSync(dirname(path), { recursive: true });
+    const target = resolve(realpathSync(dirname(path)), basename(path));
+    if (destinations.has(target)) throw new PodError('invalid', 'Choose different files for the private key and public keyring.');
+    if (lstatSync(path, { throwIfNoEntry: false })) throw new PodError('invalid', `Refusing to replace ${path}. Choose a new file.`);
+    destinations.add(target);
+  }
   writeFileSync(resolvedPrivate, pair.privateKeyPem, { mode: 0o600, flag: 'wx' });
-  if (!publicKeyPath) return { privatePath: resolvedPrivate, publicPath: null };
-  const resolvedPublic = resolve(publicKeyPath);
-  mkdirSync(dirname(resolvedPublic), { recursive: true });
+  if (!resolvedPublic) return { privatePath: resolvedPrivate, publicPath: null };
   const ring: TrustedKeyRing = { version: 1, keys: [pair.entry] };
-  writeFileSync(resolvedPublic, `${JSON.stringify(ring, null, 2)}\n`, { mode: 0o644 });
+  writeFileSync(resolvedPublic, `${JSON.stringify(ring, null, 2)}\n`, { mode: 0o644, flag: 'wx' });
   return { privatePath: resolvedPrivate, publicPath: resolvedPublic };
 }
 
