@@ -6,6 +6,12 @@ UntilProven makes the criteria for finishing a task explicit. A person sets them
 
 It runs beside any coding agent as a command line, a tool server and a Claude Code Stop hook. It also runs as a [Jira app](#in-jira).
 
+## [How two passing examples hid the same bug eight times](https://www.abhyu.in/blog/two-passing-examples)
+
+In a separate experiment, all eight solutions shown two deletion examples also deleted an untouched setting. I changed the second example to show what to keep. Four of eight then passed every check. Two still failed and two never finished.
+
+[Try the examples](https://www.abhyu.in/blog/two-passing-examples#label) · [See both experiments and their limits](https://www.abhyu.in/blog/two-passing-examples#results) · [Download 360 results and the recount script](https://www.abhyu.in/blog/two-passing-examples#data)
+
 ## Try the demo
 
 An agent says "done" five times. On the third try all the tests pass. What is still missing? [Read the five answers](#what-the-demo-prints) or run the example with Git and Node.js 22 or newer.
