@@ -212,8 +212,8 @@ turns 7.0 into 7 first, so it confirmed the case.
 
 One task shows what the rule changes. My text-wrapping task promises lines without newline characters and also allows
 the indent `"\n"`. No program can do both. The sceptical reviewer refused 23 of the 45 reviews of that task, and every one
-of those replies names this indent. The plain question led to 3 refusals and the gate to 1. Where the task has no right
-result, there is none to name.
+of those replies names this indent. (The records hold decisions and cases, not the wording of a verdict.) The plain
+question led to 3 refusals and the gate to 1. Where the task has no right result, there is none to name.
 
 Speed plays a part too. In 13 of the 23 refusals of correct LiveCodeBench work, the program gave no result within 8
 seconds on the reviewer's input. The hidden tests allow 10 seconds.
