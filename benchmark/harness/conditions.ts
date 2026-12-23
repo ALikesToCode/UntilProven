@@ -114,6 +114,7 @@ export interface ReviewerResponse {
 
 export interface ReviewerBackend {
   readonly modelSpec: ModelSpec;
+  readonly estimatedMaxCostUsd?: number;
   review(request: ReviewerRequest): Promise<ReviewerResponse>;
 }
 
@@ -367,7 +368,7 @@ export async function evaluateModelReviewCondition(
   assertIsolatedReviewerBundle(inputBundle, userPrompt, ctx.forbiddenLeakStrings);
   const inputBundleHash = sha256Hex(JSON.stringify(inputBundle));
 
-  const estimatedCost = ctx.estimatedReviewCostUsd ?? 0;
+  const estimatedCost = ctx.estimatedReviewCostUsd ?? ctx.reviewer.estimatedMaxCostUsd ?? 0;
   const reservation = ctx.billingGuard.reserve(`review:${reviewUid}`, estimatedCost);
   ctx.ledger.recordStart('review', reviewUid, {
     billingMode: ctx.billingGuard.mode === 'live' ? 'live' : 'offline_mock',

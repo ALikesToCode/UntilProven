@@ -412,6 +412,7 @@ export interface DispatchOutcome {
  */
 export class OpenAICompatibleBackend implements ReviewerBackend, WorkerBackend {
   readonly modelSpec: ModelSpec;
+  readonly estimatedMaxCostUsd: number;
   private readonly config: OpenAICompatibleBackendConfig;
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -425,6 +426,7 @@ export class OpenAICompatibleBackend implements ReviewerBackend, WorkerBackend {
       const rawUrl = config.baseUrl ?? 'http://127.0.0.1:11434/v1';
       assertLoopbackUrl(rawUrl);
       this.baseUrl = rawUrl;
+      this.estimatedMaxCostUsd = 0;
       this.modelSpec = {
         model_id: config.modelId,
         provider: 'ollama_local',
@@ -440,6 +442,7 @@ export class OpenAICompatibleBackend implements ReviewerBackend, WorkerBackend {
         throw new BackendConfigError('paid_openai_compatible backend requires a non-empty apiKey');
       }
       this.baseUrl = config.baseUrl;
+      this.estimatedMaxCostUsd = config.estimatedMaxCostUsd;
       this.modelSpec = {
         model_id: config.modelId,
         provider: config.provider ?? 'openai_compatible',
@@ -454,6 +457,7 @@ export class OpenAICompatibleBackend implements ReviewerBackend, WorkerBackend {
         throw new BackendConfigError('paid_anthropic backend requires a non-empty apiKey');
       }
       this.baseUrl = config.baseUrl;
+      this.estimatedMaxCostUsd = config.estimatedMaxCostUsd;
       this.modelSpec = {
         model_id: config.modelId,
         provider: 'anthropic',

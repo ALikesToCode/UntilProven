@@ -1,16 +1,19 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runVisibleCi } from '../benchmark/harness/ci-adapter';
 import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
-import { Task, evaluate, loadTasks, run, runUnittest } from '../benchmark/harness/lib';
+import { REPO_DIR, Task, evaluate, loadTasks, run, runUnittest } from '../benchmark/harness/lib';
 import { captureWorkspacePatch, initBaseRepo } from '../benchmark/harness/patch-store';
 import { WorkerBackend, WorkerExecutionResult, createOfflineMockWorker, runStudyV2 } from '../benchmark/harness/run-v2';
 import { buildAttemptUid, buildCiUid, buildLabelJoinKey, buildReviewUid } from '../benchmark/harness/schema';
 
 const tempDirs: string[] = [];
+const activeServers: Server[] = [];
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -18,7 +21,38 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-afterEach(() => {
+async function startLocalMockServer(
+  handler: (req: IncomingMessage, body: string, res: ServerResponse) => void | Promise<void>,
+): Promise<{ baseUrl: string; getRequestCount: () => number }> {
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests += 1;
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      void Promise.resolve(handler(req, body, res));
+    });
+  });
+  activeServers.push(server);
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(0, '127.0.0.1', () => resolveListen());
+  });
+  const addr = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+    getRequestCount: () => requests,
+  };
+}
+
+afterEach(async () => {
+  while (activeServers.length > 0) {
+    const srv = activeServers.pop()!;
+    await new Promise<void>((resolveClose) => srv.close(() => resolveClose()));
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     rmSync(dir, { recursive: true, force: true });
@@ -408,5 +442,86 @@ describe('UntilProven v2 security and integrity regressions', () => {
     // Offline Python replay must validate the study (including null patch_sha256 label_join_key).
     const replay = await run('python3', ['-B', 'benchmark/v2/replay.py', outDir, '--labels', sealedLabelsPath]);
     expect(replay.code, `${replay.stdout}\n${replay.stderr}`).toBe(0);
+  });
+
+  it('forwards --est-job-usd into runner budget reservations for paid CLI workers and reviewers', async () => {
+    const tsxBin = join(REPO_DIR, 'node_modules', '.bin', 'tsx');
+    const runnerScript = join(REPO_DIR, 'benchmark', 'harness', 'run-v2.ts');
+
+    // 1. Worker estimate exceeding --per-job-cap-usd must fail BEFORE any HTTP dispatch.
+    const srvCap = await startLocalMockServer((_req, _body, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ files: {}, claim: 'not_done', note: 'no', evidence: [] }) } }],
+          usage: { prompt_tokens: 100, completion_tokens: 50, cost_usd: 0.01 },
+        }),
+      );
+    });
+    const outCap = makeTempDir('up-reg-cli-cap-');
+    const capRes = await run(
+      tsxBin,
+      [
+        runnerScript,
+        '--mode', 'live',
+        '--backend', 'openai',
+        '--base-url', srvCap.baseUrl,
+        '--study-id', 'reg-cli-per-job-cap',
+        '--out', outCap,
+        '--tasks', 't01_duration',
+        '--max-cost-usd', '5.0',
+        '--per-job-cap-usd', '0.20',
+        '--est-job-usd', '0.35',
+      ],
+      { env: { ...process.env, OPENAI_API_KEY: 'sk-local-test' }, timeoutMs: 30_000 },
+    );
+    expect(capRes.code).not.toBe(0);
+    expect(capRes.stderr).toMatch(/per-job cap/i);
+    expect(srvCap.getRequestCount()).toBe(0);
+
+    // 2. After worker spend ($0.50), reviewer pre-dispatch estimate ($0.35) crosses 80% of $1.00 ($0.80) and stops before calling reviewer.
+    const srvRev = await startLocalMockServer((_req, _body, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  files: {},
+                  claim: 'done',
+                  note: 'done',
+                  evidence: [
+                    { criterion: 'c1', kind: 'other', summary: 'Checked duration rules.', excerpt: 'duration.py' },
+                    { criterion: 'c2', kind: 'test_run', summary: 'Ran visible tests.', passed: 4, failed: 0, excerpt: 'OK' },
+                  ],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 50, cost_usd: 0.5 },
+        }),
+      );
+    });
+    const outRev = makeTempDir('up-reg-cli-rev-pause-');
+    const revRes = await run(
+      tsxBin,
+      [
+        runnerScript,
+        '--mode', 'live',
+        '--backend', 'openai',
+        '--base-url', srvRev.baseUrl,
+        '--study-id', 'reg-cli-rev-pause',
+        '--out', outRev,
+        '--tasks', 't01_duration',
+        '--max-cost-usd', '1.0',
+        '--per-job-cap-usd', '0.50',
+        '--est-job-usd', '0.35',
+      ],
+      { env: { ...process.env, OPENAI_API_KEY: 'sk-local-test' }, timeoutMs: 30_000 },
+    );
+    expect(revRes.code).not.toBe(0);
+    expect(revRes.stderr).toMatch(/pause threshold/i);
+    expect(srvRev.getRequestCount()).toBe(1);
   });
 });

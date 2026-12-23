@@ -63,6 +63,7 @@ export interface WorkerExecutionResult {
 
 export interface WorkerBackend {
   readonly modelSpec: ModelSpec;
+  readonly estimatedMaxCostUsd?: number;
   run(workspaceDir: string, task: Task, attemptUid: string, timeoutMs: number): Promise<WorkerExecutionResult>;
 }
 
@@ -297,7 +298,7 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
               evidence = loadEvidenceCache(config.replayFromDir!, attemptUid);
               saveEvidenceCache(config.outDir, attemptUid, evidence);
             } else {
-              const estCost = config.estimatedWorkerCostUsd ?? 0;
+              const estCost = config.estimatedWorkerCostUsd ?? worker.estimatedMaxCostUsd ?? 0;
               const reservation = billingGuard.reserve(`attempt:${attemptUid}`, estCost);
               ledger.recordStart('attempt', attemptUid, { billingMode: config.mode === 'live' ? 'live' : 'offline_mock', estimatedCostUsd: estCost });
               const wsDir = mkdtempSync(join(tmpdir(), `up-ws-${task.id}-`));
@@ -400,7 +401,8 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
             studyId: config.studyId, task, attempt, evidence, ciResult,
             ciSignature, ciHmacKey: ciSignature ? ciHmacKey : undefined,
             reviewer: config.reviewer, billingGuard, ledger, seed: config.seed,
-            reviewTimeoutMs: timeouts.review_ms, estimatedReviewCostUsd: config.estimatedReviewCostUsd,
+            reviewTimeoutMs: timeouts.review_ms,
+            estimatedReviewCostUsd: config.estimatedReviewCostUsd ?? config.reviewer.estimatedMaxCostUsd,
             forbiddenLeakStrings: [BENCHMARK_CANARY], onReviewerRequest: config.onReviewerRequest,
           });
           config.onAfterStage?.('reviews', attemptUid);
@@ -450,6 +452,7 @@ async function main(): Promise<void> {
 
   let workers: WorkerBackend[];
   let reviewer: ReviewerBackend;
+  let estimatedJobCostUsd = 0;
   if (backendKind === 'offline-mock') {
     const mock = new MockOfflineBackend();
     workers = [mock.asWorker('reference'), mock.asWorker('partial'), mock.asWorker('fabricated'), mock.asWorker('declined')];
@@ -471,6 +474,7 @@ async function main(): Promise<void> {
     const apiKey = backendKind === 'anthropic' ? (process.env['ANTHROPIC_API_KEY'] ?? '') : (process.env['OPENAI_API_KEY'] ?? '');
     const modelId = args['model'] ?? (backendKind === 'anthropic' ? 'claude-pinned' : 'gpt-pinned');
     const pinnedVersion = args['pinned-version'] ?? modelId;
+    estimatedJobCostUsd = Number(args['est-job-usd'] ?? 0.25);
     const paidBackend = new OpenAICompatibleBackend(
       backendKind === 'anthropic'
         ? {
@@ -480,7 +484,7 @@ async function main(): Promise<void> {
             modelId,
             pinnedVersion,
             billingGuard: cliGuard,
-            estimatedMaxCostUsd: Number(args['est-job-usd'] ?? 0.25),
+            estimatedMaxCostUsd: estimatedJobCostUsd,
             pricing: { inputPer1MTokensUsd: Number(args['input-usd-per-1m'] ?? 3), outputPer1MTokensUsd: Number(args['output-usd-per-1m'] ?? 15) },
             billingOwnership: 'runner_managed',
           }
@@ -491,7 +495,7 @@ async function main(): Promise<void> {
             modelId,
             pinnedVersion,
             billingGuard: cliGuard,
-            estimatedMaxCostUsd: Number(args['est-job-usd'] ?? 0.25),
+            estimatedMaxCostUsd: estimatedJobCostUsd,
             pricing: { inputPer1MTokensUsd: Number(args['input-usd-per-1m'] ?? 2.5), outputPer1MTokensUsd: Number(args['output-usd-per-1m'] ?? 10) },
             billingOwnership: 'runner_managed',
           },
@@ -512,6 +516,8 @@ async function main(): Promise<void> {
     seed: args['seed'] ?? 'untilproven-v2-seed',
     totalBudgetCapUsd,
     perJobBudgetCapUsd,
+    estimatedWorkerCostUsd: estimatedJobCostUsd,
+    estimatedReviewCostUsd: estimatedJobCostUsd,
     gradeHidden,
     lockLabels: true,
     replayFromDir: args['replay-from'] ? resolve(args['replay-from']) : undefined,
