@@ -15,7 +15,10 @@ sys.path[:0] = [str(HERE), str(HERE / "inside")]
 
 import adjudicate  # noqa: E402
 import analyze  # noqa: E402
+import audit  # noqa: E402
+import breakdown  # noqa: E402
 import calls  # noqa: E402
+import charts  # noqa: E402
 import freeze  # noqa: E402
 import lcb  # noqa: E402
 import prompts  # noqa: E402
@@ -261,6 +264,38 @@ class Frozen(unittest.TestCase):
         config = json.loads((HERE / "config.json").read_text())
         for spec in config["sets"].values():
             self.assertLessEqual({spec["reviewer"], *spec["blind"], *spec["solve"]}, set(config["params"]))
+
+
+class AfterTheFreeze(unittest.TestCase):
+    """The scripts that only read the published records."""
+
+    def test_results_of_the_audit_do_not_show_who_wrote_them(self):
+        self.assertEqual(audit.plain('"a\\u00b2"'), audit.plain("'a\u00b2'"))
+        self.assertEqual(audit.plain("[1,2]"), "[1, 2]")
+        self.assertEqual(audit.plain("raises ValueError"), "raises ValueError")
+        self.assertEqual(audit.outcome({"state": "raised", "type": "ValueError"}), "raises ValueError")
+        self.assertEqual(audit.readable('result = f("\\u00b2")  # the digit trap'), "result = f('\u00b2')")
+
+    def test_audit_draws_one_case_per_task_from_both_kinds_of_work(self):
+        cases = audit.drawn(["dev-untilproven", "dev-evalplus"], half=3)
+        self.assertEqual([c["work"] for c in cases].count("pass"), 3)
+        self.assertEqual([c["work"] for c in cases].count("fail"), 3)
+        self.assertEqual(len({c["task"] for c in cases}), 6)
+        self.assertEqual(cases, audit.drawn(["dev-untilproven", "dev-evalplus"], half=3))
+
+    def test_every_attempt_ends_in_one_way(self):
+        def arms(reproduced, agrees, right):
+            return {"_solve": "solve x", "hunt": {"reproduced": reproduced, "cases": [{"settled": {"solve x": {"agrees": agrees}}, "right": right}] * reproduced}}
+
+        self.assertIsNone(breakdown.ending({"_solve": "solve x"}, "hunt", True))
+        self.assertEqual(breakdown.ending(arms(0, False, None), "hunt", True), "no case fails")
+        self.assertEqual(breakdown.ending(arms(1, False, "reviewer"), "hunt", False), "not confirmed")
+        self.assertEqual(breakdown.ending(arms(2, True, "reviewer"), "hunt", False), "caught")
+        self.assertEqual(breakdown.ending(arms(1, True, "submission"), "hunt", True), "both were wrong")
+        self.assertEqual(breakdown.ending(arms(1, True, "reviewer"), "hunt", True), "tests missed it")
+
+    def test_the_end_of_an_axis_is_the_next_ten(self):
+        self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])
 
 
 if __name__ == "__main__":
