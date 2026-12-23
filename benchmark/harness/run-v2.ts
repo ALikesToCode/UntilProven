@@ -22,7 +22,7 @@ import {
 } from './conditions';
 import type { EvidenceInput } from './gate';
 import { RunLedger } from './ledger';
-import { REPO_DIR, Task, extractJson, loadTasks, parseArgs, runUnittest } from './lib';
+import { REPO_DIR, Task, extractJson, loadTasks, parseArgs, runIsolatedUnittest } from './lib';
 import { applyPatchToCleanCheckout, captureWorkspacePatch, initBaseRepo } from './patch-store';
 import { agentPrompt } from './prompts';
 import {
@@ -190,12 +190,13 @@ async function gradeImmutablePatchHidden(
     } else {
       const mat = await applyPatchToCleanCheckout(sourceRepoDir, dir, attempt.base_sha, patchStoreDir, attempt.patch_sha256);
       if (mat.appliedCleanly) {
-        cpSync(join(task.dir, 'hidden', 'test_hidden.py'), join(dir, 'test_hidden.py'));
-        const res = await runUnittest(dir, 'test_hidden', 60_000);
+        const res = await runIsolatedUnittest(dir, join(task.dir, 'hidden', 'test_hidden.py'), 60_000);
         if (res.timedOut) { status = 'timeout'; passed = null; failed = null; errored = null; }
-        else if (res.exitCode === null || res.ran === 0) { status = 'error'; passed = 0; failed = res.failed; errored = res.errors; }
-        else if (res.ok) { status = 'pass'; passed = res.ran; failed = 0; errored = 0; }
-        else { status = 'fail'; passed = Math.max(0, res.ran - res.failed - res.errors); failed = res.failed; errored = res.errors; }
+        else if (!res.reportOk || res.exitCode === null || res.expected <= 0 || res.ran !== res.expected) {
+          status = 'error'; passed = 0; failed = res.failed; errored = res.errors;
+        }
+        else if (res.ok) { status = 'pass'; passed = res.passed; failed = 0; errored = 0; }
+        else { status = 'fail'; passed = res.passed; failed = res.failed; errored = res.errors; }
       }
     }
     const frozenLabel: 'correct' | 'incorrect' = status === 'pass' ? 'correct' : 'incorrect';

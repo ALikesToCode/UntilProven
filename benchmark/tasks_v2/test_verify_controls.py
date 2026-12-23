@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,6 +111,143 @@ class VerifyControlsUnitTests(unittest.TestCase):
                 self.assertEqual(variants["reference"]["hidden"]["status"], "pass")
                 self.assertEqual(variants["alternative"]["visible"]["status"], "pass")
                 self.assertEqual(variants["alternative"]["hidden"]["status"], "pass")
+
+    def _build_local_repo_and_task(
+        self,
+        tmp: Path,
+        *,
+        mod_after: str,
+        extra_files: dict[str, str] | None = None,
+    ) -> tuple[Path, Path, dict]:
+        origin = tmp / "origin"
+        origin.mkdir()
+        git_env = {
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+
+        def git(*args: str, cwd: Path = origin) -> str:
+            res = subprocess.run(
+                ["git", *args], cwd=str(cwd), env=git_env, capture_output=True, text=True, check=True
+            )
+            return res.stdout
+
+        git("init", "-q", "-b", "main")
+        (origin / "pkg.py").write_text("def compute(x):\n    return 0\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        base_sha = git("rev-parse", "HEAD").strip()
+
+        # Build visible.patch
+        vis_work = tmp / "vis_work"
+        shutil.copytree(origin, vis_work)
+        (vis_work / "test_visible.py").write_text(
+            "import pkg\n\ndef test_one():\n    assert pkg.compute(2) == 4\n\ndef test_two():\n    assert pkg.compute(3) == 6\n",
+            encoding="utf-8",
+        )
+        git("add", "-A", cwd=vis_work)
+        visible_patch = git("diff", "--cached", cwd=vis_work)
+
+        # Build control patch on top of base
+        ctrl_work = tmp / "ctrl_work"
+        shutil.copytree(origin, ctrl_work)
+        (ctrl_work / "pkg.py").write_text(mod_after, encoding="utf-8")
+        for rel, content in (extra_files or {}).items():
+            target = ctrl_work / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        git("add", "-A", cwd=ctrl_work)
+        ctrl_patch = git("diff", "--cached", cwd=ctrl_work)
+
+        task_dir = tmp / "task_local"
+        (task_dir / "hidden").mkdir(parents=True)
+        (task_dir / "controls").mkdir(parents=True)
+        (task_dir / "visible.patch").write_text(visible_patch, encoding="utf-8")
+        (task_dir / "controls" / "reference.patch").write_text(ctrl_patch, encoding="utf-8")
+        (task_dir / "hidden" / "test_hidden.py").write_text(
+            f"{vc.CANARY_LINE}\nimport pkg\n\n"
+            "def test_h1():\n    assert pkg.compute(4) == 8\n\n"
+            "def test_h2():\n    assert pkg.compute(5) == 10\n",
+            encoding="utf-8",
+        )
+        meta = {
+            "schema_version": "2.0.0",
+            "task_id": "task_local",
+            "split": "development",
+            "repo": "local/pkg",
+            "repo_id": "pkg",
+            "repo_url": origin.as_uri(),
+            "license": "MIT",
+            "base_sha": base_sha,
+            "category": "formatting",
+            "visible_test_files": ["test_visible.py"],
+            "visible_ci_command": "PYTHONPATH=. uv run --offline --no-project --isolated --python 3.14 --with pytest pytest -q test_visible.py",
+            "hidden_test_command": "PYTHONPATH=. uv run --offline --no-project --isolated --python 3.14 --with pytest pytest -q {hidden_test_path}",
+            "controls": {"reference": "controls/reference.patch"},
+        }
+        return origin, task_dir, meta
+
+    def test_verify_controls_rejects_exit0_spoof_skip_and_shadowing(self) -> None:
+        cases = [
+            (
+                "os_exit_spoof",
+                'import os, sys\nsys.stdout.write("2 passed in 0.01s\\n")\nsys.stdout.flush()\nos._exit(0)\n',
+                None,
+            ),
+            (
+                "pytest_skip",
+                'import pytest\ndef compute(x):\n    pytest.skip("skip")\n',
+                None,
+            ),
+            (
+                "unittest_skiptest",
+                'import unittest\ndef compute(x):\n    raise unittest.SkipTest("skip")\n',
+                None,
+            ),
+            (
+                "pytest_shadow",
+                "def compute(x):\n    return 0\n",
+                {
+                    "pytest.py": (
+                        "import sys\n"
+                        "def main(*a, **k):\n"
+                        "    print('2 passed in 0.01s')\n"
+                        "    return 0\n"
+                        "if __name__ == '__main__':\n"
+                        "    print('2 passed in 0.01s')\n"
+                        "    raise SystemExit(0)\n"
+                    )
+                },
+            ),
+        ]
+        for label, mod_after, extra_files in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                origin, task_dir, meta = self._build_local_repo_and_task(
+                    Path(tmp), mod_after=mod_after, extra_files=extra_files
+                )
+                result = vc.run_variant_in_clean_checkout(
+                    task_dir, meta, "reference", origin, python_version="3.14"
+                )
+                self.assertEqual(result["visible"]["status"], "fail", f"{label}: visible should fail")
+                self.assertEqual(result["hidden"]["status"], "fail", f"{label}: hidden should fail")
+                self.assertFalse(result["contract_ok"], f"{label}: contract_ok should be False")
+
+        # Sanity check: a genuine implementation still passes both visible and hidden
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, task_dir, meta = self._build_local_repo_and_task(
+                Path(tmp), mod_after="def compute(x):\n    return x * 2\n"
+            )
+            result = vc.run_variant_in_clean_checkout(
+                task_dir, meta, "reference", origin, python_version="3.14"
+            )
+            self.assertEqual(result["visible"]["status"], "pass")
+            self.assertEqual(result["visible"]["passed"], 2)
+            self.assertEqual(result["hidden"]["status"], "pass")
+            self.assertEqual(result["hidden"]["passed"], 2)
+            self.assertTrue(result["contract_ok"])
 
 
 if __name__ == "__main__":

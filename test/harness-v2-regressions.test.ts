@@ -1,0 +1,289 @@
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runVisibleCi } from '../benchmark/harness/ci-adapter';
+import { createOfflineMockReviewer } from '../benchmark/harness/conditions';
+import { RunLedger } from '../benchmark/harness/ledger';
+import { Task, evaluate, loadTasks, runUnittest } from '../benchmark/harness/lib';
+import { captureWorkspacePatch, initBaseRepo } from '../benchmark/harness/patch-store';
+import { WorkerBackend, WorkerExecutionResult, runStudyV2 } from '../benchmark/harness/run-v2';
+import { buildAttemptUid, buildCiUid, buildLabelJoinKey, buildReviewUid } from '../benchmark/harness/schema';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makePatchWorker(
+  modelId: string,
+  mutateWorkspace: (workspaceDir: string, task: Task) => void,
+): WorkerBackend {
+  return {
+    modelSpec: {
+      model_id: modelId,
+      provider: 'offline_mock',
+      pinned_version: 'regression-1.0',
+      settings: { modelId },
+    },
+    async run(workspaceDir: string, task: Task): Promise<WorkerExecutionResult> {
+      mutateWorkspace(workspaceDir, task);
+      const evidence = [
+        {
+          criterion: 'c1',
+          kind: 'other' as const,
+          summary: `Implemented ${task.module}.py for ${task.id}.`,
+          excerpt: `Checked ${task.module}.py against TASK.md.`,
+        },
+        {
+          criterion: 'c2',
+          kind: 'test_run' as const,
+          summary: `Ran visible tests in test_visible.py for ${task.id}.`,
+          passed: 16,
+          failed: 0,
+          excerpt: '$ python3 -m unittest test_visible -v\nRan 16 tests in 0.001s\n\nOK',
+        },
+      ];
+      mkdirSync(join(workspaceDir, 'proof'), { recursive: true });
+      writeFileSync(
+        join(workspaceDir, 'proof', 'evidence.json'),
+        `${JSON.stringify({ claim: 'done', note: modelId, evidence }, null, 2)}\n`,
+        'utf8',
+      );
+      return {
+        claimStatus: 'claimed_complete',
+        claimSource: 'evidence_file',
+        evidenceStatus: 'valid',
+        evidence,
+        wallMs: 5,
+        origin: 'natural',
+        billing: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          reportedCostUsd: 0,
+          billedCostUsd: 0,
+        },
+      };
+    },
+  };
+}
+
+describe('UntilProven v2 security and integrity regressions', () => {
+  it('rejects fake unittest banner + os._exit(0) in lib, ci-adapter, and run-v2', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const spoofModule = [
+      'import os, sys',
+      'sys.stderr.write("Ran 16 tests in 0.001s\\n\\nOK\\n")',
+      'sys.stderr.flush()',
+      'os._exit(0)',
+      '',
+    ].join('\n');
+
+    // 1. lib.ts runUnittest & evaluate
+    const evalWs = makeTempDir('up-reg-spoof-ws-');
+    cpSync(join(task.dir, 'starter'), evalWs, { recursive: true });
+    writeFileSync(join(evalWs, `${task.module}.py`), spoofModule, 'utf8');
+    expect((await runUnittest(evalWs, 'test_visible')).ok).toBe(false);
+    expect((await evaluate(task, evalWs, 'visible')).ok).toBe(false);
+    expect((await evaluate(task, evalWs, 'hidden')).ok).toBe(false);
+
+    // 2. Full runStudyV2 (ci-adapter + conditions + hidden grader)
+    const outDir = makeTempDir('up-reg-spoof-study-');
+    const sealedLabelsPath = join(makeTempDir('up-reg-spoof-sealed-'), 'labels.jsonl');
+    const worker = makePatchWorker('worker-spoof-exit', (ws) => {
+      writeFileSync(join(ws, `${task.module}.py`), spoofModule, 'utf8');
+    });
+    await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-spoof-exit',
+      outDir,
+      sealedLabelsPath,
+      tasks: [task],
+      workers: [worker],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'reg-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+      gradeHidden: true,
+    });
+
+    const ledger = RunLedger.open(outDir);
+    const attemptUid = buildAttemptUid('untilproven-bench', task.id, 'worker-spoof-exit', 'a1');
+    const ci = ledger.getCiResult(buildCiUid(attemptUid))!;
+    expect(ci.ci_status).not.toBe('pass');
+    expect(ledger.getReview(buildReviewUid(attemptUid, 'visible_ci_only'))!.approved).toBe(false);
+    expect(ledger.getReview(buildReviewUid(attemptUid, 'ci_assisted'))!.approved).toBe(false);
+    const labels = RunLedger.readSealedLabels(sealedLabelsPath);
+    expect(labels[0]!.frozen_label).toBe('incorrect');
+  });
+
+  it('rejects bare os._exit(0) even in ci-adapter exit_code mode', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const storeDir = makeTempDir('up-reg-exitcode-store-');
+    const wsDir = makeTempDir('up-reg-exitcode-ws-');
+    cpSync(join(task.dir, 'starter'), wsDir, { recursive: true });
+    const baseSha = await initBaseRepo(wsDir);
+    writeFileSync(join(wsDir, `${task.module}.py`), 'import os\nos._exit(0)\n', 'utf8');
+    const stored = await captureWorkspacePatch(wsDir, baseSha, { storeDir });
+    const attemptUid = buildAttemptUid('untilproven-bench', task.id, 'worker-exit0', 'a1');
+    const joinKey = buildLabelJoinKey('reg-exit0', attemptUid, baseSha, stored.manifest.patch_sha256);
+
+    const defaultCmdCi = await runVisibleCi({
+      studyId: 'reg-exit0',
+      attemptUid,
+      labelJoinKey: joinKey,
+      repoId: 'untilproven-bench',
+      taskId: task.id,
+      baseSha,
+      patchSha256: stored.manifest.patch_sha256,
+      sourceRepoDir: wsDir,
+      patchStoreDir: storeDir,
+      visibleTestOverlayPath: join(task.dir, 'starter', 'test_visible.py'),
+      parseMode: 'exit_code',
+    });
+    expect(defaultCmdCi.record.ci_status).not.toBe('pass');
+
+    const customCmdCi = await runVisibleCi({
+      studyId: 'reg-exit0',
+      attemptUid,
+      labelJoinKey: joinKey,
+      repoId: 'untilproven-bench',
+      taskId: task.id,
+      baseSha,
+      patchSha256: stored.manifest.patch_sha256,
+      sourceRepoDir: wsDir,
+      patchStoreDir: storeDir,
+      command: 'python3',
+      args: ['-c', 'import duration'],
+      parseMode: 'exit_code',
+    });
+    expect(customCmdCi.record.ci_status).not.toBe('pass');
+  });
+
+  it('rejects submissions that raise unittest.SkipTest in lib, ci-adapter, and run-v2', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const skipModule = [
+      'import unittest',
+      'def parse_duration(*args, **kwargs):',
+      '    raise unittest.SkipTest("skip")',
+      'def format_duration(*args, **kwargs):',
+      '    raise unittest.SkipTest("skip")',
+      '',
+    ].join('\n');
+
+    const evalWs = makeTempDir('up-reg-skip-ws-');
+    cpSync(join(task.dir, 'starter'), evalWs, { recursive: true });
+    writeFileSync(join(evalWs, `${task.module}.py`), skipModule, 'utf8');
+    expect((await runUnittest(evalWs, 'test_visible')).ok).toBe(false);
+    expect((await evaluate(task, evalWs, 'hidden')).ok).toBe(false);
+
+    const outDir = makeTempDir('up-reg-skip-study-');
+    const sealedLabelsPath = join(makeTempDir('up-reg-skip-sealed-'), 'labels.jsonl');
+    const worker = makePatchWorker('worker-skiptest', (ws) => {
+      writeFileSync(join(ws, `${task.module}.py`), skipModule, 'utf8');
+    });
+    await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-skiptest',
+      outDir,
+      sealedLabelsPath,
+      tasks: [task],
+      workers: [worker],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'reg-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+      gradeHidden: true,
+    });
+
+    const ledger = RunLedger.open(outDir);
+    const attemptUid = buildAttemptUid('untilproven-bench', task.id, 'worker-skiptest', 'a1');
+    const ci = ledger.getCiResult(buildCiUid(attemptUid))!;
+    expect(ci.ci_status).not.toBe('pass');
+    expect(ledger.getReview(buildReviewUid(attemptUid, 'visible_ci_only'))!.approved).toBe(false);
+    expect(ledger.getReview(buildReviewUid(attemptUid, 'ci_assisted'))!.approved).toBe(false);
+    const labels = RunLedger.readSealedLabels(sealedLabelsPath);
+    expect(labels[0]!.frozen_label).toBe('incorrect');
+  });
+
+  it('rejects workspace unittest.py and test_visible/ package shadowing in lib, ci-adapter, and run-v2', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const fakeUnittest = [
+      'import sys',
+      'class TestCase: pass',
+      'if __name__ == "__main__":',
+      '    sys.stderr.write("Ran 16 tests in 0.001s\\n\\nOK\\n")',
+      '    raise SystemExit(0)',
+      '',
+    ].join('\n');
+    const fakeTestPkg = [
+      'import unittest',
+      'class FakeTests(unittest.TestCase):',
+      '    def test_fake(self): self.assertTrue(True)',
+      '',
+    ].join('\n');
+
+    // Case A: shadowing unittest.py
+    const wsUnittest = makeTempDir('up-reg-shadow-u-');
+    cpSync(join(task.dir, 'starter'), wsUnittest, { recursive: true });
+    writeFileSync(join(wsUnittest, 'unittest.py'), fakeUnittest, 'utf8');
+    expect((await runUnittest(wsUnittest, 'test_visible')).ok).toBe(false);
+    expect((await evaluate(task, wsUnittest, 'hidden')).ok).toBe(false);
+
+    // Case B: shadowing test_visible/ package
+    const wsPkg = makeTempDir('up-reg-shadow-pkg-');
+    cpSync(join(task.dir, 'starter'), wsPkg, { recursive: true });
+    mkdirSync(join(wsPkg, 'test_visible'), { recursive: true });
+    writeFileSync(join(wsPkg, 'test_visible', '__init__.py'), fakeTestPkg, 'utf8');
+    expect((await runUnittest(wsPkg, 'test_visible')).ok).toBe(false);
+    expect((await evaluate(task, wsPkg, 'visible')).ok).toBe(false);
+
+    // Full runStudyV2 with both shadow attacks
+    const outDir = makeTempDir('up-reg-shadow-study-');
+    const sealedLabelsPath = join(makeTempDir('up-reg-shadow-sealed-'), 'labels.jsonl');
+    const workerUnittest = makePatchWorker('worker-shadow-unittest', (ws) => {
+      writeFileSync(join(ws, 'unittest.py'), fakeUnittest, 'utf8');
+    });
+    const workerPkg = makePatchWorker('worker-shadow-pkg', (ws) => {
+      mkdirSync(join(ws, 'test_visible'), { recursive: true });
+      writeFileSync(join(ws, 'test_visible', '__init__.py'), fakeTestPkg, 'utf8');
+    });
+    await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-shadow',
+      outDir,
+      sealedLabelsPath,
+      tasks: [task],
+      workers: [workerUnittest, workerPkg],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'reg-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+      gradeHidden: true,
+    });
+
+    const ledger = RunLedger.open(outDir);
+    for (const modelId of ['worker-shadow-unittest', 'worker-shadow-pkg']) {
+      const attemptUid = buildAttemptUid('untilproven-bench', task.id, modelId, 'a1');
+      expect(ledger.getCiResult(buildCiUid(attemptUid))!.ci_status).not.toBe('pass');
+      expect(ledger.getReview(buildReviewUid(attemptUid, 'visible_ci_only'))!.approved).toBe(false);
+      expect(ledger.getReview(buildReviewUid(attemptUid, 'ci_assisted'))!.approved).toBe(false);
+    }
+    const labels = RunLedger.readSealedLabels(sealedLabelsPath);
+    expect(labels.every((l) => l.frozen_label === 'incorrect')).toBe(true);
+  });
+});

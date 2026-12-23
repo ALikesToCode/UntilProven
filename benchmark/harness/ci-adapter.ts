@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { ReceiptResult } from '../../src/services/receipts';
 import type { GateSession } from './gate';
-import { run } from './lib';
+import { run, runIsolatedUnittest } from './lib';
 import { applyPatchToCleanCheckout, loadAndVerifyPatch, snapshotCommitId } from './patch-store';
 import {
   CiResultRecord,
@@ -183,8 +183,9 @@ function buildSummaryText(
  * fresh isolated checkout and emits a validated (and optionally HMAC-signed) `CiResultRecord`.
  */
 export async function runVisibleCi(request: VisibleCiRequest): Promise<VisibleCiOutcome> {
+  const useCustomCommand = request.command !== undefined || request.args !== undefined;
   const command = request.command ?? 'python3';
-  const args = request.args ?? ['-B', '-s', '-m', 'unittest', 'test_visible', '-v'];
+  const args = request.args ?? ['-I', '-B', '-S', '-m', 'unittest', 'test_visible', '-v'];
   const parseMode = request.parseMode ?? 'unittest';
   const timeoutMs = request.timeoutMs ?? 60_000;
   const commandLine = `${command} ${args.join(' ')}`.trim();
@@ -262,48 +263,85 @@ export async function runVisibleCi(request: VisibleCiRequest): Promise<VisibleCi
     // Confirm checkout itself holds zero hidden test artifacts before launching subprocess.
     assertNoHiddenTestAccess({ checkoutDir });
 
-    const proc = await run(command, args, {
-      cwd: checkoutDir,
-      timeoutMs,
-      env: {
-        PATH: process.env['PATH'] ?? '/usr/bin:/bin',
-        HOME: checkoutDir,
-        LANG: 'C.UTF-8',
-        PYTHONDONTWRITEBYTECODE: '1',
-      },
-    });
-
-    const combined = `${proc.stderr}\n${proc.stdout}`;
-    const parsed = parseMode === 'unittest' ? parseUnittestOutput(combined) : {
-      ran: null,
-      passed: null,
-      failed: null,
-      errored: null,
-      skipped: null,
-      hasOkBanner: false,
-    };
-
     let ciStatus: CiStatus;
-    let exitCode: number | null = proc.code;
-    if (proc.timedOut) {
-      ciStatus = 'timeout';
-      exitCode = null;
-    } else if (proc.code === null) {
-      ciStatus = 'error';
-      exitCode = null;
-    } else if (parseMode === 'unittest') {
-      if (proc.code === 0 && parsed.ran !== null && parsed.ran > 0 && parsed.failed === 0 && parsed.errored === 0 && parsed.hasOkBanner) {
-        ciStatus = 'pass';
-      } else if (parsed.ran !== null && parsed.ran > 0 && ((parsed.failed ?? 0) > 0 || (parsed.errored ?? 0) > 0)) {
-        ciStatus = 'fail';
-      } else {
-        // Crash, missing interpreter, empty suite, or malformed runner output never counts as pass.
+    let exitCode: number | null;
+    let stdout: string;
+    let stderr: string;
+    let wallMs: number;
+    let counts: { passed: number | null; failed: number | null; errored: number | null; skipped: number | null };
+
+    if (!useCustomCommand) {
+      // Always execute visible unittest through the isolated hardened runner (reusing harbor/grade.py)
+      // regardless of parseMode, so fake banners, os._exit(0), SkipTest, and module/package shadowing
+      // can never pass visible CI.
+      const testFilePath = request.visibleTestOverlayPath
+        ? resolve(request.visibleTestOverlayPath)
+        : join(checkoutDir, 'test_visible.py');
+      const iso = await runIsolatedUnittest(checkoutDir, testFilePath, timeoutMs);
+      stdout = iso.stdout;
+      stderr = iso.stderr;
+      wallMs = iso.wallMs;
+      exitCode = iso.timedOut ? null : iso.exitCode;
+      counts = iso.reportOk
+        ? {
+            passed: iso.passed,
+            failed: iso.failed,
+            errored: iso.errors,
+            skipped: iso.skipped,
+          }
+        : { passed: null, failed: null, errored: null, skipped: null };
+
+      if (iso.timedOut) {
+        ciStatus = 'timeout';
+      } else if (!iso.reportOk || iso.exitCode === null || iso.expected <= 0 || iso.ran !== iso.expected) {
         ciStatus = 'error';
+      } else if (iso.ok) {
+        ciStatus = 'pass';
+      } else {
+        ciStatus = 'fail';
       }
     } else {
-      ciStatus = proc.code === 0 ? 'pass' : 'fail';
+      const proc = await run(command, args, {
+        cwd: checkoutDir,
+        timeoutMs,
+        env: {
+          PATH: process.env['PATH'] ?? '/usr/bin:/bin',
+          HOME: checkoutDir,
+          LANG: 'C.UTF-8',
+          PYTHONDONTWRITEBYTECODE: '1',
+        },
+      });
+      stdout = proc.stdout;
+      stderr = proc.stderr;
+      wallMs = proc.wallMs;
+      exitCode = proc.timedOut ? null : proc.code;
+      const combinedCustom = `${proc.stderr}\n${proc.stdout}`;
+      const parsed = parseMode === 'unittest' ? parseUnittestOutput(combinedCustom) : {
+        ran: null,
+        passed: null,
+        failed: null,
+        errored: null,
+        skipped: null,
+        hasOkBanner: false,
+      };
+      counts = { passed: parsed.passed, failed: parsed.failed, errored: parsed.errored, skipped: parsed.skipped };
+
+      if (proc.timedOut) {
+        ciStatus = 'timeout';
+        exitCode = null;
+      } else if (proc.code === null) {
+        ciStatus = 'error';
+        exitCode = null;
+      } else if (proc.code !== 0) {
+        ciStatus = 'fail';
+      } else {
+        // Custom unverified commands (including exit_code mode) cannot prove a pass from a bare
+        // exit code 0 alone without a structured, token-verified test report.
+        ciStatus = 'error';
+      }
     }
 
+    const combined = `${stderr}\n${stdout}`;
     const tail = combined.trim().slice(-350);
     const record = assertCiResultRecord({
       record_type: 'ci_result',
@@ -319,17 +357,17 @@ export async function runVisibleCi(request: VisibleCiRequest): Promise<VisibleCi
       patch_applied_cleanly: true,
       ci_status: ciStatus,
       exit_code: exitCode,
-      tests_passed: parsed.passed,
-      tests_failed: parsed.failed,
-      tests_errored: parsed.errored,
-      tests_skipped: parsed.skipped,
+      tests_passed: counts.passed,
+      tests_failed: counts.failed,
+      tests_errored: counts.errored,
+      tests_skipped: counts.skipped,
       command: commandLine,
       container_image_digest: request.containerImageDigest ?? 'local-cpu-isolated',
-      stdout_sha256: sha256Hex(proc.stdout),
-      stderr_sha256: sha256Hex(proc.stderr),
-      summary_text: buildSummaryText(ciStatus, request.baseSha, request.patchSha256, parsed, tail),
+      stdout_sha256: sha256Hex(stdout),
+      stderr_sha256: sha256Hex(stderr),
+      summary_text: buildSummaryText(ciStatus, request.baseSha, request.patchSha256, counts, tail),
       ran_at: new Date().toISOString(),
-      wall_ms: Math.max(0, proc.wallMs),
+      wall_ms: Math.max(0, wallMs),
       ci_cost_usd: 0,
     });
 
@@ -337,8 +375,8 @@ export async function runVisibleCi(request: VisibleCiRequest): Promise<VisibleCi
       record,
       snapshotCommit: materialized.snapshotCommit,
       signature: request.hmacKey ? signCiResult(record, request.hmacKey) : null,
-      stdout: proc.stdout,
-      stderr: proc.stderr,
+      stdout,
+      stderr,
     };
   } finally {
     rmSync(checkoutDir, { recursive: true, force: true });
