@@ -534,12 +534,25 @@ def _ensure_local_mirror(
     mirror_dir = cache_root / f"{repo_id}.git"
     if not mirror_dir.exists():
         rc, out, _ = _run_subprocess(
-            ["git", "clone", "--bare", "--filter=blob:none", meta["repo_url"], str(mirror_dir)],
+            ["git", "clone", "--bare", "--quiet", meta["repo_url"], str(mirror_dir)],
             cwd=cache_root,
         )
         if rc != 0:
             raise RuntimeError(
                 f"Failed to clone mirror for {meta['repo']} ({meta['repo_url']}): {out}"
+            )
+    rc, _, _ = _run_subprocess(
+        ["git", "-C", str(mirror_dir), "cat-file", "-e", f"{base_sha}^{{commit}}"],
+        cwd=mirror_dir,
+    )
+    if rc != 0:
+        rc, out, _ = _run_subprocess(
+            ["git", "-C", str(mirror_dir), "fetch", "--quiet", "origin", base_sha],
+            cwd=mirror_dir,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"Failed to fetch {base_sha} for {meta['repo']} ({meta['repo_url']}): {out}"
             )
     return mirror_dir
 

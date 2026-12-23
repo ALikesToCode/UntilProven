@@ -249,6 +249,29 @@ class VerifyControlsUnitTests(unittest.TestCase):
             self.assertEqual(result["hidden"]["passed"], 2)
             self.assertTrue(result["contract_ok"])
 
+    def test_ensure_local_mirror_without_repo_cache_supports_cloning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            origin, task_dir, meta = self._build_local_repo_and_task(
+                tmp_path, mod_after="def compute(x):\n    return x * 2\n"
+            )
+            # Enable partial-clone filters on the local origin (matching GitHub's upload-pack).
+            subprocess.run(
+                ["git", "-C", str(origin), "config", "uploadpack.allowFilter", "true"],
+                check=True,
+                capture_output=True,
+            )
+            cache_root = tmp_path / "mirror_cache"
+            cache_root.mkdir()
+            mirror_path = vc._ensure_local_mirror(meta, cache_root, external_repo_cache=None)
+            # Cloning from the mirror without --repo-cache must succeed (not fail on missing blobs).
+            result = vc.run_variant_in_clean_checkout(
+                task_dir, meta, "reference", mirror_path, python_version="3.14"
+            )
+            self.assertEqual(result["visible"]["status"], "pass")
+            self.assertEqual(result["hidden"]["status"], "pass")
+            self.assertTrue(result["contract_ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
