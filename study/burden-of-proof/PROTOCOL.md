@@ -162,4 +162,22 @@ answer confirms nothing.
 
 ## Changes after the freeze
 
-None.
+**23 December 2026, before any rate of a held-out set was read.** While the last reviews were still running, a code
+review compared the code with this plan and found seven places where the code did something else. The corrections are
+applied after the last review. Then every case is decided again from the same stored answers. The report also gives
+the main comparison with the code as first frozen.
+
+1. Two whole numbers counted as the same result when they differed by less than a millionth of their size. Only
+   decimals have that tolerance (`inside/values.py`).
+2. In printed output, `inf` counted as equal to a decimal, and `nan` stopped the comparison (`inside/values.py`).
+3. The two judges of `evalplus` were asked only about cases that a second source had confirmed. They get every
+   reproduced case against work that passes (`adjudicate.py`).
+4. When the trusted solutions of a LiveCodeBench problem were split evenly, the reviewer counted as right. More than
+   half of them have to agree, otherwise the case stays open. And a trusted solution that fails no longer speaks for
+   a submission that ran out of time (`referee.py`).
+5. A second source that never answered counted as one that does not confirm. Now it is missing like any other answer:
+   the rules that need it are not computed for that attempt (`review.py`, `analyze.py`).
+6. With an answer missing, the two rates of the main comparison could rest on different submissions. Both now use the
+   submissions that have both. The difference and its interval always did (`analyze.py`).
+7. The count of what each way of settling keeps set three attempts of `solve` against one of `blind`. It uses the
+   first attempt for both (`analyze.py`).

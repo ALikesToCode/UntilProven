@@ -16,6 +16,7 @@ import json
 import re
 import sys
 from collections import Counter
+from itertools import zip_longest
 
 import breakdown
 import readings
@@ -101,19 +102,27 @@ def second_source(units: list[dict], arm: str = "hunt") -> list[list[str]]:
 
 
 def unanswered(units: list[dict], arm: str = "hunt") -> tuple[int, int]:
-    """Cases of the main rule, and those for which no solution ever came back, so that nothing could confirm them."""
-    cases = [c["settled"][arms["_solve"]] for u in units for arms in u["attempts"] if arm in arms for c in arms[arm]["cases"] if arms["_solve"] in c["settled"]]
-    return len(cases), sum(s["s"] is None for s in cases)
+    """Cases of the main rule, and those for which no solution ever came back."""
+    cases = [arms["_solve"] in c["settled"] for u in units for arms in u["attempts"] if arm in arms for c in arms[arm]["cases"]]
+    return len(cases), cases.count(False)
+
+
+def changed(units: list[dict], rules: dict) -> dict:
+    """How many decisions of the main comparison the corrections of 23 December changed (see PROTOCOL.md)."""
+    before = {u["run"]: u for u in readings.first()}
+    pairs = [(before[u["run"]][key], values(u, rules[name])) for u in units if u["run"] in before for key, name in (("gate", GATE), ("base", BASE))]
+    return {"first_decisions": sum(len(old) for old, _ in pairs), "first_changed": sum(a != b for old, new in pairs for a, b in zip_longest(old, new))} if pairs else {}
 
 
 def earlier(units: list[dict]) -> dict:
-    """What the gate of 25 November, where a claim needed evidence, decided about the same runs of this repository."""
+    """What the gate of 25 November, where a claim needed evidence, decided about the same runs of this repository.
+    A run without a review had left an unreadable evidence file, and the gate refused it before anybody looked."""
     out = {}
     for status, verb in (("fail", "caught"), ("pass", "refused")):
         runs = [(u["run"].split("/")[1], u["worker"]) for u in by_status(units, status) if u["set"] == "untilproven" and u["run"].startswith("full/")]
         for name, reviewer in (("old", lambda w: ASSIGNED.get(w, "claude-haiku")), ("old_haiku", lambda w: "claude-haiku")):
             files = [OLD_REVIEWS / f"{run}__{reviewer(w)}__record__k1.json" for run, w in runs]
-            stopped = [not (json.loads(f.read_text()).get("gate") or {}).get("pass") for f in files if f.exists()]
+            stopped = [not f.exists() or not (json.loads(f.read_text()).get("gate") or {}).get("pass") for f in files]
             out[f"{name}_{verb}"], out[f"{name}_{verb}_n"] = sum(stopped), len(stopped)
     return out
 
@@ -139,6 +148,7 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
     f |= {f"{short(n)}_submissions": len(units) for n, units in sets.items()} | {f"{short(n)}_tasks": len({u["task"] for u in units}) for n, units in sets.items()}
 
     rules = rules_for(CONFIG["sets"][next(iter(sets))])
+    f |= changed(pool, rules)
     good, bad = by_status(pool, "pass"), by_status(pool, "fail")
     for name in (n for n in PLAIN if n in rules):
         key = re.sub(r"\W+", "_", name)
@@ -153,6 +163,7 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
     for word, status in (("defects", "defect"), ("contested", "contested")):
         f |= {f"{short(n)}_{word}": sum(u["adjudicated"] == status for u in units) for n, units in sets.items()}
         f[word] = sum(u["adjudicated"] == status for u in pool)
+    f["contested_unasked"] = sum(u["adjudicated"] == "contested" and u["set"] == "evalplus" and not u["judged"] for u in pool)
     f["cases"], f["cases_unanswered"] = unanswered(pool)
     arms = [a for n in sets for a in r["sets"][n]["answers"].values()]
     f |= {word: sum(a[word] for a in arms) for word in ("wanted", "missing", "unreadable")}

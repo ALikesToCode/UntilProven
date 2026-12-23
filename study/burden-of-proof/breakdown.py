@@ -34,7 +34,9 @@ def ending(arms: dict, arm: str, correct: bool) -> str | None:
         return None
     if not got["reproduced"]:
         return "no case fails"
-    confirmed = [c for c in got["cases"] if c["settled"].get(arms["_solve"], {}).get("agrees")]
+    if any(arms["_solve"] not in c["settled"] for c in got["cases"]):
+        return None  # the independent solution never came
+    confirmed = [c for c in got["cases"] if c["settled"][arms["_solve"]]["agrees"]]
     if not confirmed:
         return "not confirmed"
     if not correct:

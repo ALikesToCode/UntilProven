@@ -38,6 +38,8 @@ def same_output(a, b):
                 p, q = Decimal(u), Decimal(v)
             except InvalidOperation:
                 return False
+            if not (p.is_finite() and q.is_finite()):
+                return False
             if abs(p - q) > Decimal("1e-6") * max(1, abs(q)):
                 return False
     return True
@@ -53,6 +55,8 @@ def same(a, b, depth=0):
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
         if a == b:
             return True
+        if isinstance(a, int) and isinstance(b, int):
+            return False  # whole numbers are the same or not, however large they are
         try:
             return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6) or (a != a and b != b)
         except OverflowError:

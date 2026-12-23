@@ -1,5 +1,8 @@
 """Does the main result depend on how the plan is read? `python3 readings.py [GROUP]`
 
+    python3 readings.py first    keep what both rules decided with the code as first frozen. Run once, before the
+                                 corrections of 23 December (see PROTOCOL.md) were applied to the records
+
 PROTOCOL.md leaves some choices open: how to weigh tasks with several submissions, which kind of bootstrap interval,
 what to do with work that is only too slow. A second count written from the protocol alone (recount.py) listed them.
 This prints the main comparison under each other reading. Written before the held-out results were read.
@@ -7,15 +10,17 @@ This prints the main comparison under each other reading. Written before the hel
 
 from __future__ import annotations
 
+import json
 import random
 import sys
 from collections import defaultdict
 from statistics import fmean
 
 import stats
-from analyze import BASE, CONFIG, GATE, MARGIN, load, relabel, rules_for, values
+from analyze import BASE, CONFIG, GATE, MARGIN, RESULTS, load, relabel, rules_for, values
 
 Row = tuple[str, str, float]  # set, task, gate minus base
+FIRST = RESULTS / "first-freeze.jsonl"
 
 
 def rows(units: list[dict], spec: dict, wanted: tuple[str, ...], base: str = BASE, attempts: int | None = None) -> list[Row]:
@@ -25,6 +30,21 @@ def rows(units: list[dict], spec: dict, wanted: tuple[str, ...], base: str = BAS
         if u["status"] in wanted and gate and other:
             out.append((u["set"], u["task"], fmean(gate) - fmean(other)))
     return out
+
+
+def keep_first(group: list[str]) -> None:
+    """One line per submission: both decisions of every attempt, without a rate."""
+    lines = []
+    for name in group:
+        rules = rules_for(CONFIG["sets"][name])
+        for u in load(name):
+            lines.append({**{k: u[k] for k in ("run", "task", "set", "status")}, "gate": values(u, rules[GATE]), "base": values(u, rules[BASE])})
+    FIRST.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    print(len(lines), "submissions in", FIRST.name)
+
+
+def first() -> list[dict]:
+    return [json.loads(line) for line in FIRST.open()] if FIRST.exists() else []
 
 
 def planned(found: list[Row]) -> tuple[float, float, float]:
@@ -67,6 +87,8 @@ def readings(group: list[str]) -> dict[str, tuple]:
         "adjudicated labels": (rows(judged, spec, ("pass",)), rows(judged, spec, ("fail",)), planned),
         "first attempt only": (rows(units, spec, ("pass",), attempts=1), rows(units, spec, ("fail",), attempts=1), planned),
     }
+    if before := [u for u in first() if u["set"] in group and u["gate"] and u["base"]]:
+        out["the code as first frozen"] = (*([(u["set"], u["task"], fmean(u["gate"]) - fmean(u["base"])) for u in before if u["status"] == s] for s in ("pass", "fail")), planned)
     for name in sorted({u["set"] for u in units}) if len(group) > 1 else []:
         out[f"without {name}"] = ([r for r in good if r[0] != name], [r for r in bad if r[0] != name], planned)
     return out
@@ -87,4 +109,8 @@ def main(group: list[str]) -> str:
 
 
 if __name__ == "__main__":
-    print(main(CONFIG["report"][sys.argv[1] if len(sys.argv) > 1 else "Claude Haiku 5.5 as reviewer"]))
+    mine = "Claude Haiku 5.5 as reviewer"
+    if sys.argv[1:] == ["first"]:
+        keep_first(CONFIG["report"][mine])
+    else:
+        print(main(CONFIG["report"][sys.argv[1] if len(sys.argv) > 1 else mine]))
