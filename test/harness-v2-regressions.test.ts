@@ -830,4 +830,58 @@ describe('UntilProven v2 security and integrity regressions', () => {
     expect(resumed.validationErrors).toEqual([]);
     expect(resumed.reviews).toBe(4);
   });
+
+  it('measures backend inference wallMs after reading the full response body', async () => {
+    const bodyDelayMs = 250;
+    const srv = await startLocalMockServer((_req, _body, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.flushHeaders();
+      setTimeout(() => {
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: '{"verdicts":[]}' } }],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        );
+      }, bodyDelayMs);
+    });
+
+    const backend = new OpenAICompatibleBackend({
+      kind: 'local_zero_cost',
+      localZeroCost: true,
+      baseUrl: srv.baseUrl,
+      modelId: 'slow-body-model',
+      pinnedVersion: 'slow-1.0',
+    });
+
+    const resp = await backend.review({
+      reviewUid: 'untilproven-bench__t01_duration__m__a1__evidence_only',
+      condition: 'evidence_only',
+      freshContext: true,
+      systemPrompt: 'Verify.',
+      userPrompt: 'Check.',
+      inputBundle: {
+        condition: 'evidence_only',
+        submission: {
+          repo_id: 'untilproven-bench',
+          task_id: 't01_duration',
+          base_sha: 'a'.repeat(40),
+          patch_sha256: null,
+          visible_tests_modified: false,
+        },
+        queue: {
+          workItem: { key: 'BENCH-1', summary: 't01_duration', type: 'Task', status: 'In Progress', done: false },
+          description: 'desc',
+          waiting: [],
+          rules: [],
+          next: 'next',
+        },
+        trusted_ci_receipt: null,
+      },
+      timeoutMs: 5_000,
+    });
+
+    expect(resp.status).toBe('ok');
+    expect(resp.wallMs).toBeGreaterThanOrEqual(bodyDelayMs - 30);
+  });
 });

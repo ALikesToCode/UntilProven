@@ -573,8 +573,8 @@ export class OpenAICompatibleBackend implements ReviewerBackend, WorkerBackend {
         signal: controller.signal,
       });
 
-      const wallMs = Math.max(0, Date.now() - started);
       const rawBody = await res.text();
+      const wallMs = Math.max(0, Date.now() - started);
 
       if (res.status >= 500) {
         const detail = `HTTP ${res.status} from upstream provider; quarantined without blind retry`;
