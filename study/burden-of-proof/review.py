@@ -190,7 +190,9 @@ def review(subs: list[dict], reviewer: str, store: calls.Store, reps: int, blind
 
 
 def settle(disputed: dict, by_run: dict, store: calls.Store, blind: Callable[[int], list[str]], solve: list[str], params: dict, run_options: dict) -> None:
-    """Add `settled` to every disputed case: per source, its answer and whether it agrees with the claim."""
+    """Add `settled` to every disputed case: per source, its answer and whether it agrees with the claim.
+
+    A call that never answered leaves no entry, so the rules that need it are not computed for that attempt."""
     asked, written = {}, {}
     for (run, _, rep), cs in disputed.items():
         s = by_run[run]
@@ -207,8 +209,10 @@ def settle(disputed: dict, by_run: dict, store: calls.Store, blind: Callable[[in
             c["settled"] = {}
             for m in blind(rep):
                 record = store.records.get(asked[by_run[run]["task"], c["call"], rep, m]["key"])
-                said = blind_answer_of(record["text"]) if record else None
-                entry = {"answer": said, "agrees": False, "tokens": tokens(record), "s": (record or {}).get("s")}
+                if not record:
+                    continue
+                said = blind_answer_of(record["text"])
+                entry = {"answer": said, "agrees": False, "tokens": tokens(record), "s": record["s"]}
                 c["settled"]["blind " + m] = entry
                 if said and said != "UNDETERMINED":
                     pairs.append((said, c["expected"], by_run[run]["kind"] == "stdin"))
@@ -220,10 +224,12 @@ def settle(disputed: dict, by_run: dict, store: calls.Store, blind: Callable[[in
         (run, _, rep), m = item
         s, cs = by_run[run], disputed[item[0]]
         record = store.records.get(written[s["task"], rep, m]["key"])
-        payload = solution_of(record["text"], s) if record else None
+        if not record:
+            return
+        payload = solution_of(record["text"], s)
         got = probe(payload, cs) if payload else [{"state": "no solution", "is_expected": False}] * len(cs)
         for c, g in zip(cs, got):
-            c["settled"]["solve " + m] = {"answer": g.get("repr", g["state"]), "agrees": bool(g["is_expected"]), "tokens": tokens(record), "s": (record or {}).get("s")}
+            c["settled"]["solve " + m] = {"answer": g.get("repr", g["state"]), "agrees": bool(g["is_expected"]), "tokens": tokens(record), "s": record["s"]}
 
     with cf.ThreadPoolExecutor(6) as pool:
         list(pool.map(run_solution, [(k, m) for k, cs in disputed.items() if cs for m in solve]))

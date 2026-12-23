@@ -40,7 +40,8 @@ def settled(arm: str, *sources: str, need: Callable = any) -> Rule:
     def rule(arms: dict) -> bool:
         if not arms["_blind"] and any(s.startswith("blind") for s in sources):
             raise KeyError("nobody was asked to work a case out by hand in this attempt")
-        return any(need(c["settled"][s]["agrees"] for s in sources) for c in arms[arm]["cases"])
+        # A list, so that an answer that never came raises even when another case is confirmed.
+        return any([need([c["settled"][s]["agrees"] for s in sources]) for c in arms[arm]["cases"]])
 
     return rule
 
@@ -70,7 +71,7 @@ def cost(arms: dict, rule: str) -> int:
     if way.startswith("blind") and not arms["_blind"]:
         raise KeyError("nobody was asked to work a case out by hand in this attempt")
     if way in ("blind", "blind and solve"):
-        total += sum(v["tokens"] for c in arms[arm]["cases"] for k, v in c["settled"].items() if k == arms["_blind"])
+        total += sum(c["settled"][arms["_blind"]]["tokens"] for c in arms[arm]["cases"])
     if way in ("solve", "blind and solve") and arms[arm]["cases"]:
         total += arms[arm]["cases"][0]["settled"][arms["_solve"]]["tokens"]
     return total
@@ -149,10 +150,12 @@ def repeated(units: list[dict], rule: Rule) -> dict:
 
 
 def settling(units: list[dict], spec: dict) -> dict:
-    """For each arm: how many disputed cases are right by the reference, before and after each way to settle them."""
+    """For each arm: how many disputed cases are right by the reference, before and after each way to settle them.
+
+    Only the attempts in which every way was asked, so that all of them saw the same cases."""
     out = {}
     for arm in ("counter", "hunt", "tests"):
-        cases = [c for u in units for arms in u["attempts"] if arm in arms for c in arms[arm]["cases"] if c.get("right")]
+        cases = [c for u in units for arms in u["attempts"][: CONFIG["blind_attempts"]] if arm in arms for c in arms[arm]["cases"] if c.get("right")]
         ways = {"unsettled": cases}
         for source in (f"{way} {m}" for way in ("blind", "solve") for m in spec[way]):
             ways[source] = [c for c in cases if c["settled"].get(source, {}).get("agrees")]
@@ -197,7 +200,7 @@ def main_comparison(units: list[dict], spec: dict, base: str = BASE) -> dict:
     """The two tests of PROTOCOL.md, over all attempts: fewer false rejections, and no large loss of catches."""
     rules, out = rules_for(spec), {}
     for name, status in (("P1 false rejections", "pass"), ("P2 catches", "fail")):
-        chosen = by_status(units, status)
+        chosen = [u for u in by_status(units, status) if values(u, rules[GATE]) and values(u, rules[base])]
         found = difference(chosen, rules[GATE], rules[base], None)
         holds = bool(found["n"]) and (found["by task"][1] < 0 if status == "pass" else found["by task"][0] > -MARGIN)
         out[name] = {"gate": rate(chosen, rules[GATE], None), "base": rate(chosen, rules[base], None), **found, "holds": holds}

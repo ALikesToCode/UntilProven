@@ -6,9 +6,9 @@ reference solutions share some of the gaps. Two kinds of dispute with the offici
 failures     a submission that fails hidden tests. `specified` when, for one of its three shortest failing
              inputs, both judges give the reference result. Otherwise `contested`. Inputs on which the
              submission is only slow, or differs only in form (1 for 1.0), are passed over.
-rejections   a submission that passes the hidden tests but has a confirmed case against it. `defect` when both
-             judges give the claimed result for one such case, so the hidden tests missed a mistake.
-             `false alarm` otherwise.
+rejections   a submission that passes the hidden tests but gives another result than a reviewer claims for a case.
+             `defect` when both judges give the claimed result for one such case, so the hidden tests missed a
+             mistake. `false alarm` otherwise.
 
 The judges see the task and the input, never the submission, the claim or the label.
 """
@@ -85,12 +85,12 @@ def failures(subs: list[dict], labels: dict[str, dict], store: calls.Store, roun
 
 
 def rejections(subs: list[dict], decisions: list[dict], store: calls.Store, **run_options) -> list[dict]:
-    """Judge every distinct confirmed case against a submission that passes the hidden tests."""
+    """Judge every distinct reproduced case against a submission that passes the hidden tests, confirmed or not."""
     by_run, seen, items = {s["run"]: s for s in subs if s["ok"]}, {}, []
     for d in decisions:
         for arm in d["arms"].values():
             for c in arm.get("cases", []):
-                if d["run"] in by_run and any(x["agrees"] for x in c["settled"].values()):
+                if d["run"] in by_run:
                     seen.setdefault((d["run"], c["call"], c["expected"]), c)
     items = [(by_run[run], call, expected) for run, call, expected in seen]
     out: dict[str, dict] = {}

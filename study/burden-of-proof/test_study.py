@@ -31,6 +31,7 @@ import review  # noqa: E402
 import sandbox  # noqa: E402
 import stats  # noqa: E402
 import study  # noqa: E402
+import submissions  # noqa: E402
 import workers  # noqa: E402
 from values import agree, error_name, same  # noqa: E402
 
@@ -67,6 +68,8 @@ class Values(unittest.TestCase):
         self.assertTrue(same((1, 2.0), [1, 2 + 1e-9]))
         self.assertFalse(same("1", 1))
         self.assertFalse(same([True], ["True"]))
+        self.assertFalse(same(10**9 + 7, 10**9 + 8))  # only decimals have a tolerance
+        self.assertTrue(same([10**9 + 7], [10**9 + 7.5]))
 
     def test_an_error_can_be_raised_or_named(self):
         self.assertTrue(agree("raises ValueError", "'raises ValueError'"))
@@ -80,6 +83,8 @@ class Values(unittest.TestCase):
         self.assertTrue(agree("'1 2 \\n3\\n'", "'1 2\\n3'", True))
         self.assertTrue(agree("0.5", "'0.5000001'", True))
         self.assertFalse(agree("1", "'10'", True))
+        self.assertFalse(agree("'1.0'", "'inf'", True) or agree("'1.0'", "'nan'", True))
+        self.assertTrue(agree("'nan 1.0'", "'nan 1.0'", True))
         self.assertFalse(agree("1", "'1'"))
 
     def test_unreadable_values_never_agree(self):
@@ -113,6 +118,15 @@ class Sandbox(unittest.TestCase):
         right, wrong = ({"kind": "function", "code": f"def f(x):\n    return x + {n}\n"} for n in (1, 0))
         self.assertEqual(referee.judge([case], [right]), ["reviewer"])
         self.assertEqual(referee.judge([case], [wrong, wrong, right]), ["submission"])
+        self.assertEqual(referee.judge([case], [right, wrong]), [None])
+        fails = {"kind": "function", "code": "def f(x):\n    raise ValueError\n"}
+        self.assertEqual(referee.judge([{**case, "got": {"state": "timeout", "repr": "no result after 8 s"}}], [fails]), ["neither"])
+
+    def test_a_case_on_which_trusted_solutions_are_split_stays_open(self):
+        case = {"call": "result = f(1)", "expected": "2", "got": {"state": "value", "repr": "1"}}
+        decisions = [{"run": "a", "task": "t", "arms": {"hunt": {"cases": [case]}}}]
+        referee.add_referee(decisions, {"t": [(name, {"kind": "function", "code": f"def f(x):\n    return x + {n}\n"}) for name, n in (("b", 0), ("c", 1))]})
+        self.assertNotIn("right", case)
 
     def test_a_submission_does_not_judge_itself(self):
         wrong = {"kind": "function", "code": "def f(x):\n    return x\n"}
@@ -153,8 +167,37 @@ class Review(unittest.TestCase):
         self.assertFalse(analyze.rules_for(spec)["hunt, solve"](later))
 
 
+    @unittest.skipUnless(HAS_SANDBOX, "needs bubblewrap and STUDY_PYTHON")
+    def test_a_call_that_never_answers_leaves_its_rules_open(self):
+        sub = {**SUB, "run": "r", "task": "t", "payload": {"kind": "function", "code": SUB["code"]}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(calls, "run", lambda *_, **__: None):
+            store = calls.Store(Path(folder) / "calls.jsonl")
+            for arm, text in (("strict", "VERDICT: ACCEPT"), ("hunt", "CASE\n```python\nresult = f(1)\n```\nEXPECTED: 2")):
+                store.put({**calls.job("m", prompts.build(arm, sub), {}, 0), "text": text, "usage": {}, "s": 1.0})
+            decided = review.review([sub], "m", store, 1, ["m"], ["m"], {"m": {}}, ("strict", "hunt"))[0]["arms"]
+        decided |= {"_blind": "blind m", "_solve": "solve m"}
+        unit, rules = {"attempts": [decided]}, analyze.rules_for({"reviewer": "m", "blind": ["m"], "solve": ["m"], "arms": ["strict", "hunt"]})
+        self.assertEqual({name for name, rule in rules.items() if analyze.values(unit, rule)}, {"strict", "hunt, unsettled"})
+        for rule in ("hunt, blind", "hunt, solve"):
+            self.assertRaises(KeyError, analyze.cost, decided, rule)
+        self.assertIsNone(breakdown.ending(decided, "hunt", False))
+        self.assertEqual(report.unanswered([unit]), (1, 1))
+
+
 @unittest.skipUnless(HAS_SANDBOX, "needs bubblewrap and STUDY_PYTHON")
 class Adjudication(unittest.TestCase):
+    def test_every_reproduced_case_against_passing_work_is_judged(self):
+        sub, asked = {**SUB, "run": "r", "task": "t", "ok": True}, []
+
+        def answer(jobs, store, **_):
+            asked.extend(jobs)
+            store.records.update({j["key"]: {"text": "EXPECTED: 2"} for j in jobs})
+
+        case = {"call": "result = f(1)", "expected": "2", "settled": {"solve m": {"agrees": False}}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(calls, "run", answer):
+            found = adjudicate.rejections([sub], [{"run": "r", "arms": {"hunt": {"cases": [case]}}}], calls.Store(Path(folder) / "calls.jsonl"))
+        self.assertEqual((len(asked), [r["word"] for r in found]), (2, ["defect"]))
+
     def test_only_a_wrong_result_that_both_judges_derive_counts(self):
         sub = {**SUB, "run": "r", "task": "t"}
         form, slow, wrong = ({"input": i, "expected": "2.0", "actual": a, "timeout": t} for i, a, t in (("[1]", "2", False), ("[8]", "no result after 6 s", True), ("[3]", "4", False)))
@@ -213,6 +256,15 @@ class Numbers(unittest.TestCase):
         self.assertEqual(better["P1 false rejections"]["difference"], -0.5)
         lost = analyze.main_comparison([unit(n, "fail", True, n % 4 > 0) for n in range(40)] + [unit(n, "pass", False, False) for n in range(40)], spec)
         self.assertEqual([x["holds"] for x in lost.values()], [False, False])
+        unanswered = unit(3, "pass", False, True)
+        del unanswered["attempts"][0]["strict"]
+        both = analyze.main_comparison([unit(1, "pass", True, False), unit(2, "pass", False, False), unanswered], spec)["P1 false rejections"]
+        self.assertEqual((both["n"], both["gate"]["rate"], both["base"]["rate"], both["difference"]), (2, 0.0, 0.5, -0.5))
+
+    def test_ways_of_settling_are_compared_on_the_same_cases(self):
+        case = lambda *ways: {"right": "reviewer", "settled": {w: {"agrees": True} for w in ways}}  # noqa: E731
+        unit = {"attempts": [{"hunt": {"cases": [case("blind m", "solve m")]}}, {"hunt": {"cases": [case("solve m")]}}]}
+        self.assertEqual(analyze.settling([unit], {"blind": ["m"], "solve": ["m"]})["hunt"], {way: {"reviewer": 1} for way in ("unsettled", "blind m", "solve m")})
 
     def test_choice_does_not_depend_on_order(self):
         subs = [{"run": str(i), "ok": i % 3 > 0} for i in range(30)]
@@ -358,6 +410,11 @@ class AfterTheFreeze(unittest.TestCase):
         self.assertEqual(len(found["work that is only too slow counts as wrong"][1]), len(bad) + 3)
         self.assertEqual({name for name, _, _ in found["without lcb"][0]}, {"untilproven", "evalplus"})
         self.assertAlmostEqual(readings.within_sets([("a", "t", 1.0), ("b", "u", 0.0)])[1], 0.5)
+
+    def test_a_run_refused_before_any_review_counts_as_refused(self):
+        runs = [s for s in submissions.untilproven("full") if s["task"] not in ("t08_roman", "t09_rle")]
+        found = report.earlier(runs)
+        self.assertEqual([(found[f"{name}_{verb}"], found[f"{name}_{verb}_n"]) for name in ("old", "old_haiku") for verb in ("caught", "refused")], [(20, 20), (175, 219), (20, 20), (181, 219)])
 
     def test_the_report_takes_its_numbers_from_the_records(self):
         text = "It refused {{a:.1%}} of {{n}}.\n\n{{table main}}\n"
