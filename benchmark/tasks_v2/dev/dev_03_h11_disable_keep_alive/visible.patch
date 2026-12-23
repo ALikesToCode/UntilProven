@@ -1,0 +1,28 @@
+diff --git a/h11/tests/test_disable_keep_alive.py b/h11/tests/test_disable_keep_alive.py
+new file mode 100644
+index 0000000..1d146fb
+--- /dev/null
++++ b/h11/tests/test_disable_keep_alive.py
+@@ -0,0 +1,22 @@
++import pytest
++
++import h11
++
++
++def test_server_disable_keep_alive_during_send_response() -> None:
++    server = h11.Connection(h11.SERVER)
++    server.receive_data(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
++    assert isinstance(server.next_event(), h11.Request)
++    assert isinstance(server.next_event(), h11.EndOfMessage)
++
++    assert server.disable_keep_alive() is None
++
++    wire = server.send(
++        h11.Response(status_code=200, headers=[("Content-Length", "0")])
++    )
++    assert b"connection: close" in wire.lower()
++    server.send(h11.EndOfMessage())
++
++    assert server.states == {h11.CLIENT: h11.MUST_CLOSE, h11.SERVER: h11.MUST_CLOSE}
++    with pytest.raises(h11.LocalProtocolError):
++        server.start_next_cycle()

@@ -1,0 +1,156 @@
+diff --git a/tomlkit/container.py b/tomlkit/container.py
+index 3672000..c9bdae5 100644
+--- a/tomlkit/container.py
++++ b/tomlkit/container.py
+@@ -574,6 +574,74 @@ class Container(_CustomDict):  # type: ignore[type-arg]
+             dict.__delitem__(self, key.key)
+             self._map.pop(key)
+ 
++    def rename_key(self, old_key: Key | str, new_key: Key | str) -> Self:
++        """Rename an existing single key in place, updating indices from body."""
++        if isinstance(old_key, Key):
++            if old_key.is_multi():
++                raise ValueError("Cannot rename a multi-segment dotted key")
++            old_k = old_key
++        elif isinstance(old_key, str):
++            old_k = SingleKey(old_key)
++        else:
++            raise TypeError("Keys must be strings or SingleKey instances")
++
++        if isinstance(new_key, Key):
++            if new_key.is_multi():
++                raise ValueError("Cannot rename to a multi-segment dotted key")
++            new_k_probe = new_key
++        elif isinstance(new_key, str):
++            new_k_probe = SingleKey(new_key)
++        else:
++            raise TypeError("Keys must be strings or SingleKey instances")
++
++        if old_k not in self._map:
++            raise NonExistentKey(old_k)
++        if old_k.key == new_k_probe.key:
++            return self
++        if new_k_probe in self._map:
++            raise KeyAlreadyPresent(new_k_probe)
++
++        # Rewrite matching body slots in place and rebuild metadata structures from body
++        for pos, (stored_key, val) in enumerate(self._body):
++            if stored_key is not None and stored_key == old_k:
++                assert isinstance(stored_key, SingleKey)
++                replacement = stored_key.renamed(new_key)
++                self._body[pos] = (replacement, val)
++                if isinstance(val, (Table, AoT)):
++                    val.name = replacement.key
++                    val.invalidate_display_name()
++
++        self._rebuild_indices_from_body()
++        return self
++
++    def _rebuild_indices_from_body(self) -> None:
++        new_map: dict[Key, int | tuple[int, ...]] = {}
++        new_table_keys: list[Key] = []
++        new_ooo: set[Key] = set()
++        new_dict: dict[str, Any] = {}
++
++        for pos, (k, val) in enumerate(self._body):
++            if k is None:
++                continue
++            if k in new_map:
++                existing = new_map[k]
++                new_map[k] = (
++                    (*existing, pos) if isinstance(existing, tuple) else (existing, pos)
++                )
++                new_ooo.add(k)
++            else:
++                new_map[k] = pos
++            if isinstance(val, (Table, AoT)):
++                new_table_keys.append(k)
++            new_dict[k.key] = val.value
++
++        self._map = new_map
++        self._table_keys = new_table_keys
++        self._out_of_order_keys = new_ooo
++        self._validation_cache.clear()
++        dict.clear(self)
++        dict.update(self, new_dict)
++
+     def remove(self, key: Key | str) -> Container:
+         """Remove a key from the container."""
+         if not isinstance(key, Key):
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index 021c7a2..51e24be 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -629,6 +629,49 @@ class SingleKey(Key):
+         """The delimiter: double quote/single quote/none"""
+         return self.t.value
+ 
++    def renamed(self, new_key: Key | str) -> SingleKey:
++        """Return a replacement SingleKey preserving this key's style when new_key is str."""
++        if isinstance(new_key, Key):
++            if new_key.is_multi():
++                raise ValueError("Cannot rename to a multi-segment dotted key")
++            assert isinstance(new_key, SingleKey)
++            result = SingleKey(
++                new_key.key,
++                t=new_key.t,
++                sep=new_key.sep,
++                original=new_key._original,
++            )
++            result._dotted = self._dotted
++            return result
++        if not isinstance(new_key, str):
++            raise TypeError("Keys must be strings or SingleKey instances")
++
++        match = re.match(r"^([ \t]*)(.*?)([ \t]*)$", self._original, flags=re.DOTALL)
++        prefix_ws = match.group(1) if match else ""
++        suffix_ws = match.group(3) if match else ""
++
++        if self.t is KeyType.Bare:
++            target_type = (
++                KeyType.Bare
++                if (new_key and _BARE_KEY_CHARS.issuperset(new_key))
++                else KeyType.Basic
++            )
++        elif self.t is KeyType.Literal:
++            forbidden = StringType.SLL.invalid_sequences
++            target_type = (
++                KeyType.Basic
++                if any(ch in forbidden for ch in new_key)
++                else KeyType.Literal
++            )
++        else:
++            target_type = KeyType.Basic
++
++        rendered = escape_string(new_key) if target_type is KeyType.Basic else new_key
++        original = f"{prefix_ws}{target_type.value}{rendered}{target_type.value}{suffix_ws}"
++        result = SingleKey(new_key, t=target_type, sep=self.sep, original=original)
++        result._dotted = self._dotted
++        return result
++
+     def is_bare(self) -> bool:
+         """Check if the key is bare"""
+         return self.t == KeyType.Bare
+@@ -2021,6 +2064,22 @@ class AbstractTable(Item, _CustomDict):  # type: ignore[type-arg]
+ 
+         return self.append(key, value)
+ 
++    def rename_key(self: AT, old_key: Key | str, new_key: Key | str) -> AT:
++        self._value.rename_key(old_key, new_key)
++        ordered = [
++            (k.key, self._value.item(k.key))
++            for k, _ in self._value.body
++            if k is not None
++        ]
++        # Deduplicate while preserving first-appearance order (out-of-order tables)
++        seen: set[str] = set()
++        dict.clear(self)
++        for k_str, val in ordered:
++            if k_str not in seen:
++                seen.add(k_str)
++                dict.__setitem__(self, k_str, val)
++        return self
++
+     def remove(self: AT, key: Key | str) -> AT:
+         self._value.remove(key)
+ 

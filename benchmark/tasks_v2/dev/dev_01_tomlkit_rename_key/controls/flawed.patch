@@ -1,0 +1,50 @@
+diff --git a/tomlkit/container.py b/tomlkit/container.py
+index 3672000..c6561f5 100644
+--- a/tomlkit/container.py
++++ b/tomlkit/container.py
+@@ -574,6 +574,25 @@ class Container(_CustomDict):  # type: ignore[type-arg]
+             dict.__delitem__(self, key.key)
+             self._map.pop(key)
+ 
++    def rename_key(self, old_key: Key | str, new_key: Key | str) -> Self:
++        """Rename a key by removing old_key and re-inserting under new_key."""
++        if not isinstance(old_key, Key):
++            old_key = SingleKey(old_key)
++        if not isinstance(new_key, Key):
++            new_key = SingleKey(new_key)
++
++        if old_key not in self:
++            raise NonExistentKey(old_key)
++        if old_key.key == new_key.key:
++            return self
++        if new_key in self:
++            raise KeyAlreadyPresent(new_key)
++
++        val = self.item(old_key)
++        self.remove(old_key)
++        self.append(new_key, val)
++        return self
++
+     def remove(self, key: Key | str) -> Container:
+         """Remove a key from the container."""
+         if not isinstance(key, Key):
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index 021c7a2..7f263e0 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -2021,6 +2021,15 @@ class AbstractTable(Item, _CustomDict):  # type: ignore[type-arg]
+ 
+         return self.append(key, value)
+ 
++    def rename_key(self: AT, old_key: Key | str, new_key: Key | str) -> AT:
++        self._value.rename_key(old_key, new_key)
++        old_str = old_key.key if isinstance(old_key, Key) else old_key
++        new_str = new_key.key if isinstance(new_key, Key) else new_key
++        if old_str != new_str:
++            val = dict.pop(self, old_str)
++            dict.__setitem__(self, new_str, val)
++        return self
++
+     def remove(self: AT, key: Key | str) -> AT:
+         self._value.remove(key)
+ 

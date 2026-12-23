@@ -1,0 +1,41 @@
+diff --git a/h11/_connection.py b/h11/_connection.py
+index e37d82a..a7181aa 100644
+--- a/h11/_connection.py
++++ b/h11/_connection.py
+@@ -232,6 +232,12 @@ class Connection:
+     def they_are_waiting_for_100_continue(self) -> bool:
+         return self.their_role is CLIENT and self.client_is_waiting_for_100_continue
+ 
++    def disable_keep_alive(self) -> None:
++        """Disable keep-alive gracefully and sync state-dependent I/O objects."""
++        previous_states = dict(self._cstate.states)
++        self._cstate.disable_keep_alive(self.our_role)
++        self._respond_to_state_changes(previous_states)
++
+     def start_next_cycle(self) -> None:
+         """Attempt to reset our connection state for a new request/response
+         cycle.
+diff --git a/h11/_state.py b/h11/_state.py
+index 3ad444b..b00c461 100644
+--- a/h11/_state.py
++++ b/h11/_state.py
+@@ -264,6 +264,19 @@ class ConnectionState:
+         self.states[role] = ERROR
+         self._fire_state_triggered_transitions()
+ 
++    _NO_KEEP_ALIVE_DISABLE_STATES = frozenset({ERROR, CLOSED, SWITCHED_PROTOCOL})
++
++    def disable_keep_alive(self, our_role: Type[Sentinel]) -> None:
++        other_role = SERVER if our_role is CLIENT else CLIENT
++        if (
++            self.states[our_role] in self._NO_KEEP_ALIVE_DISABLE_STATES
++            or self.states[other_role] is SWITCHED_PROTOCOL
++        ):
++            raise LocalProtocolError(
++                f"Cannot disable keep-alive when role={our_role} and states={self.states}"
++            )
++        self.process_keep_alive_disabled()
++
+     def process_keep_alive_disabled(self) -> None:
+         self.keep_alive = False
+         self._fire_state_triggered_transitions()
