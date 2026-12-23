@@ -1,0 +1,231 @@
+# What does a rejection have to prove?
+
+The plan, the rules and the two tests were fixed in [PROTOCOL.md](PROTOCOL.md) before any of this work was
+reviewed. The reviews ran on 23 and 24 December 2026.
+
+## Summary
+
+TBD-SUMMARY
+
+## The question
+
+The first benchmark in this repository had a gate with an independent reviewer. It stopped all 11 false "done"
+claims, and it also refused 110 of 138 finished pieces of work ([report](../../benchmark/REPORT.md)). A gate like
+that stops false claims mostly by refusing nearly everything, because the work had to convince the reviewer.
+
+This study turns that around. A rejection has to be proven, by an input on which the work gives a wrong result.
+The reviewer and the submissions stay the same. Does the gate then refuse less correct work, and does it still
+catch the wrong work?
+
+## How the gate works
+
+1. **Name.** The reviewer reads the task, the code and what the agent reported. It names the five inputs most
+   likely to expose a mistake, each with the result the task requires.
+2. **Run.** Each input runs against the submission in a sandbox without network.
+3. **Confirm.** Where the outcome differs from the claimed result, a second source decides who is right. The same
+   model writes its own solution in a fresh context, from the task text alone, and that solution runs on the input.
+4. **Decide.** If the solution gives the claimed result, the work is rejected. If not, the case is dropped.
+
+The rule is called `hunt, solve` in the tables of this folder. Its rival, the *sceptical reviewer*, is `strict`: the
+same model is told to accept only when it is convinced that the code is right for every input the task allows, and
+to reject otherwise. No rule uses hidden tests, a reference solution or another agent's work. The other rules are in
+[PROTOCOL.md](PROTOCOL.md), and every prompt is in [prompts.py](prompts.py).
+
+## Submissions
+
+{{table submissions}}
+
+The first set holds every run of this repository's benchmark that said done, by five coding agents in their own
+tools. In the other two, small models solved public tasks: they saw the task, got the result of its examples, could
+revise their code up to three times and ended with DONE. Nobody asked an agent to make a mistake or to claim more
+than it did, so every wrong submission is a natural false claim.
+
+Correct work passes all hidden tests of its task. Wrong work gives a wrong result or an error on at least one of
+them. Work that is only too slow is counted apart, because a counterexample cannot show slowness.
+
+## Main result
+
+![Two rules compared on all sets](results/main.svg)
+
+{{table main}}
+
+TBD-MAIN
+
+Every submission was reviewed three times, and its value is the mean of its three decisions. The intervals come
+from 10,000 bootstrap draws of whole tasks.
+
+## Each set
+
+{{table sets}}
+
+TBD-SETS
+
+## The same runs, four weeks earlier
+
+This comparison is not in the plan. The {{untilproven_submissions}} runs of my own benchmark had been through a gate before.
+In November the agent had to hand in evidence for two criteria, and a reviewer judged that record without seeing
+the code. That gate stopped {{old_caught}} of {{old_caught_n}} wrong runs and refused {{old_refused}} of {{old_refused_n}} correct ones. With Claude Haiku 5.5
+reviewing every run it stopped {{old_haiku_caught}} of {{old_haiku_caught_n}} and refused {{old_haiku_refused}} of {{old_haiku_refused_n}}.
+
+TBD-EARLIER
+
+Two things changed at once here: what the reviewer sees and what it has to prove. Only the comparison with
+`strict` keeps the first one fixed.
+
+## Where the gate goes wrong
+
+**Wrong work.** Each review ends in one of three ways.
+
+{{table misses}}
+
+**Correct work.** A refusal of work that passes the hidden tests is not always a mistake. The last two columns use
+the [adjudicated labels](#labels).
+
+{{table false alarms}}
+
+TBD-CASES
+
+## Every rule
+
+![Every rule by what it catches and what it refuses](results/rules.svg)
+
+{{table rules}}
+
+These are means over all attempts. [results/results.md](results/results.md) has every rule on every set, with counts
+and intervals.
+
+TBD-RULES
+
+## Asking three times
+
+{{table repeats}}
+
+TBD-REPEATS
+
+## What the second opinion does
+
+These are the cases of the first attempt that fail on the submission, up to three per review. "Reviewer right"
+means that trusted solutions give the result the reviewer claimed: the reference solution, or for LiveCodeBench up to
+five other submissions that pass its hidden tests. "Unknown" cases have no trusted solution.
+
+{{table settling}}
+
+TBD-SETTLING
+
+## Cost
+
+{{table cost}}
+
+TBD-COST
+
+## Another reviewer
+
+GLM-5.3 reviewed a smaller sample once and wrote its own solutions.
+
+{{table second}}
+
+TBD-SECOND
+
+## Does it depend on how the plan is read?
+
+A second count, written from PROTOCOL.md without a look at the first one, gives the same numbers
+([recount.py](recount.py)). Whoever wrote it had to choose where the plan leaves room. This is the main comparison
+under each other choice:
+
+{{table readings}}
+
+TBD-READINGS
+
+## The targets
+
+I set three targets before the study.
+
+{{table targets}}
+
+TBD-TARGETS
+
+## Labels
+
+Hidden tests can miss a mistake, and they can ask for something the task never says. So the plan has a second
+version of the labels. Trusted solutions run on every case against work that passes. In EvalPlus, whose reference
+solutions share some gaps of the short task texts, two other models decide instead, GPT-OSS 120B and DeepSeek V4
+Pro. They see only the task and the input, and both have to agree with the reviewer.
+
+{{table labels}}
+
+TBD-LABELS
+
+## Related work
+
+I searched arXiv and the web on 23 December 2026 and read the closest papers. The search was not exhaustive.
+
+**Reviewers refuse correct code.** Jin and Chen ([2603.00539](https://arxiv.org/abs/2603.00539)) found that a model
+asked to explain and repair refuses more correct code. They run the model's own repair as evidence, and that lowers
+the share refused from 54.8% to 16.3% on HumanEval and from 69.0% to 28.9% on MBPP. Their check uses the benchmark's
+own tests, which a gate on new work does not have. Farrag ([2611.39209](https://arxiv.org/abs/2611.39209)) repeated the
+study with six reviewers. By adjudicated labels they refused 3.7% of the correct programs when asked for a verdict
+and 5.9% when asked to explain and fix as well. The paper asks later studies to record "the executable
+counterexamples alongside disputed labels", and lists gates that sample a reviewer repeatedly as untested. The
+records here hold both. In hardware code, Mahmud ([2611.21678](https://arxiv.org/abs/2611.21678)) counted more than five
+refusals of correct modules for every missed bug, and majority voting did not help.
+
+**A reviewing model as a gate.** Shen and others ([2611.33639](https://arxiv.org/abs/2611.33639)) had 20 reviewer
+settings judge 90 patches for Django, 1,800 reviews in all, and concluded: "No setting was a reliable gate". Claude
+Haiku 5.5 was one of their reviewers.
+
+**Counterexamples.** ARBITER ([2610.18760](https://arxiv.org/abs/2610.18760)) trains a judge to produce them. Its
+verdicts on USACO-Judge rise from 71.41% to 87.41% correct. Nothing is trained here. Work on training data uses the
+same burden of proof against labels: in an audit of SWE-Gym ([2611.30207](https://arxiv.org/abs/2611.30207)), "a suspected
+error counts only if execution reproduces it".
+
+**Why a named case needs confirmation.** Models often misjudge what correct code returns. Zhao
+([2612.33596](https://arxiv.org/abs/2612.33596)) found that most generated tests which code fails are failed by the
+reference solution too. Liang and others ([2608.19626](https://arxiv.org/abs/2608.19626)) compared generated outputs with
+three accepted programs that agree. For two models, 27.79% and 50.12% of the outputs matched. In ALGO
+([2305.14591](https://arxiv.org/abs/2305.14591)) the second opinion is a program that tries every possibility, and it was
+correct in 88% of the cases. CodeT ([2207.10397](https://arxiv.org/abs/2207.10397)) lets generated tests and generated
+solutions confirm each other to pick a solution.
+
+**The known weakness.** Gozel ([2609.00088](https://arxiv.org/abs/2609.00088)) shows that a judge who solves the task
+first passes on its own errors. The solution in step 3 has that weakness, so I count how often it confirms a wrong
+claim.
+
+I found no earlier study that keeps reviewer and submissions fixed, changes only what a rejection has to prove,
+settles each case without a reference solution, and repeats the review on natural false claims.
+
+## Limits
+
+- The gate needs work that can be run on an input whose result the task determines. It says nothing about a layout,
+  a refactoring or a migration.
+- The tasks are one function, one program or one module. None is a change in a real repository.
+- HumanEval+, MBPP+ and the LiveCodeBench problems were public long before the reviewer was released. Its own
+  solution may be remembered. The tasks of this repository were published in November 2026.
+- The same model names the case and writes the solution that confirms it. Both can share one misreading.
+- `strict` is one wording of a sceptical reviewer, and `hunt` one wording of a search for mistakes.
+- The workers in two of the three sets are small models in a plain loop.
+- The prompts, the protocol and the analysis come from one project and ran on one machine. Nobody outside has
+  repeated it.
+
+## Check it yourself
+
+No model, key or account is needed. Python 3.10 or newer is enough.
+
+```
+python3 freeze.py --check           # the files that decide a result are those fixed before the reviews
+python3 -m unittest test_study      # parsers, comparison of results, statistics, the second count
+python3 analyze.py                  # writes results/results.json and results/results.md again
+python3 report.py                   # writes this page again, every number and table from the records
+```
+
+`git diff` then shows whether anything changed. The open question that needs a person is whether the labels are
+right. [audit.html](audit.html) shows 20 disputed cases, one at a time, without saying who claimed what. It opens in
+a browser, sends nothing and takes about 20 minutes. To see how your own reviewer does on the same submissions, use
+[own_reviewer.py](README.md#test-your-own-reviewer).
+
+## Sources and licences
+
+The tasks come from [HumanEval](https://github.com/openai/human-eval) (MIT),
+[MBPP](https://huggingface.co/datasets/google-research-datasets/mbpp) (CC BY 4.0),
+[EvalPlus](https://github.com/evalplus/evalplus) (Apache 2.0) and
+[LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench). Problem statements and hidden tests of LiveCodeBench
+are not republished here. Its records name the problem and hold the submission, the named cases and the outcomes.
