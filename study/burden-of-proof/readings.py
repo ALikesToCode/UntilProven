@@ -52,7 +52,7 @@ def keep_first(group: list[str]) -> None:
 
 
 def first() -> list[dict]:
-    return [json.loads(line) for line in FIRST.open()] if FIRST.exists() else []
+    return [json.loads(line) for line in FIRST.read_text().splitlines()] if FIRST.exists() else []
 
 
 def planned(found: list[Row]) -> tuple[float, float, float]:
