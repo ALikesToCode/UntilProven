@@ -7,14 +7,14 @@ Written by `analyze.py` from the records in this folder. Intervals are 95%.
 | | hunt, solve | strict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 14.6% (10% to 20%) | 18.1% (12% to 24%) | -3.5% (-7.5% to -0.1%) | yes |
-| P2 catches | 70.2% (64% to 77%) | 74.5% (68% to 81%) | -4.2% (-8.0% to -0.9%) | yes |
+| P2 catches | 70.7% (64% to 77%) | 74.9% (68% to 81%) | -4.2% (-7.8% to -0.8%) | yes |
 
 ## Main: GLM-5.3 as reviewer
 
 | | hunt, solve | strict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 9/159, 5.7% (3% to 10%) | 11/159, 6.9% (4% to 12%) | -1.3% (-6.7% to +4.4%) | no |
-| P2 catches | 67/108, 62.0% (53% to 71%) | 63/108, 58.3% (49% to 67%) | +3.7% (-5.2% to +12.8%) | yes |
+| P2 catches | 68/109, 62.4% (53% to 71%) | 64/109, 58.7% (49% to 68%) | +3.7% (-5.3% to +12.5%) | yes |
 
 ## Main: Development sets, used to choose the rules
 
@@ -28,14 +28,14 @@ Written by `analyze.py` from the records in this folder. Intervals are 95%.
 | | hunt, solve | strict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 6.5% (3% to 11%) | 12.0% (7% to 18%) | -5.5% (-9.3% to -2.6%) | yes |
-| P2 catches | 78.4% (72% to 84%) | 79.9% (74% to 86%) | -1.5% (-6.1% to +3.2%) | yes |
+| P2 catches | 78.8% (73% to 85%) | 80.2% (74% to 86%) | -1.4% (-6.2% to +3.2%) | yes |
 
 ## Main, adjudicated labels: GLM-5.3 as reviewer
 
 | | hunt, solve | strict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 2/142, 1.4% (0% to 5%) | 7/142, 4.9% (2% to 10%) | -3.5% (-9.0% to +1.5%) | no |
-| P2 catches | 61/93, 65.6% (55% to 74%) | 61/93, 65.6% (55% to 74%) | +0.0% (-10.6% to +11.4%) | no |
+| P2 catches | 62/94, 66.0% (56% to 75%) | 62/94, 66.0% (56% to 75%) | +0.0% (-10.2% to +11.1%) | no |
 
 ## Main, adjudicated labels: Development sets, used to choose the rules
 
@@ -49,7 +49,7 @@ Written by `analyze.py` from the records in this folder. Intervals are 95%.
 | | hunt, solve | verdict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 14.6% (10% to 20%) | 13.4% (8% to 19%) | +1.2% (-1.0% to +3.6%) | no |
-| P2 catches | 70.2% (64% to 77%) | 68.9% (62% to 76%) | +1.4% (-2.6% to +5.2%) | yes |
+| P2 catches | 70.7% (64% to 77%) | 69.2% (62% to 76%) | +1.5% (-2.5% to +5.3%) | yes |
 
 ## Against the neutral verdict: Development sets, used to choose the rules
 
@@ -70,7 +70,7 @@ Written by `analyze.py` from the records in this folder. Intervals are 95%.
 | | hunt, solve | strict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 7.8% (3% to 13%) | 8.2% (4% to 14%) | -0.4% (-5.1% to +4.1%) | no |
-| P2 catches | 63.4% (55% to 72%) | 65.2% (56% to 74%) | -1.8% (-6.4% to +2.3%) | yes |
+| P2 catches | 64.3% (56% to 72%) | 66.1% (58% to 75%) | -1.8% (-6.1% to +2.3%) | yes |
 
 ## Main, by set: lcb
 
@@ -91,7 +91,7 @@ Written by `analyze.py` from the records in this folder. Intervals are 95%.
 | | hunt, solve | strict | Difference, by task | Holds |
 | --- | --- | --- | --- | --- |
 | P1 false rejections | 4/60, 6.7% (3% to 16%) | 2/60, 3.3% (1% to 11%) | +3.3% (-4.8% to +11.9%) | no |
-| P2 catches | 36/57, 63.2% (50% to 74%) | 27/57, 47.4% (35% to 60%) | +15.8% (+4.8% to +26.8%) | yes |
+| P2 catches | 37/58, 63.8% (51% to 75%) | 28/58, 48.3% (36% to 61%) | +15.5% (+3.8% to +26.3%) | yes |
 
 ## Main, by set: glm-lcb
 
@@ -171,45 +171,45 @@ All attempts. The counts say how many submissions were rejected at least once, b
 
 ## evalplus
 
-324 submissions on 206 tasks: {'fail': 164, 'timeout': 10, 'pass': 150}. Adjudicated: {'fail: contested': 76, 'fail: specified': 88, 'pass: defect': 19, 'pass: false alarm': 13}. First attempt:
+324 submissions on 206 tasks: {'fail': 168, 'timeout': 6, 'pass': 150}. Adjudicated: {'fail: contested': 76, 'fail: specified': 92, 'pass: defect': 19, 'pass: false alarm': 13}. First attempt:
 
 | Rule | Catch | Too slow | False rejection | Median tokens | Share of the work |
 | --- | --- | --- | --- | --- | --- |
-| verdict | 97/164, 59.1% (51% to 66%) | 5/10, 50.0% (24% to 76%) | 3/150, 2.0% (1% to 6%) | 1,882 | 149.0% |
-| strict | 105/164, 64.0% (56% to 71%) | 7/10, 70.0% (40% to 89%) | 11/150, 7.3% (4% to 13%) | 2,228 | 173.7% |
-| counter, claimed | 94/164, 57.3% (50% to 65%) | 2/10, 20.0% (6% to 51%) | 11/150, 7.3% (4% to 13%) | 2,025 | 161.9% |
-| counter, unsettled | 94/164, 57.3% (50% to 65%) | 1/10, 10.0% (2% to 40%) | 10/150, 6.7% (4% to 12%) | 2,025 | 161.9% |
-| counter, blind | 85/164, 51.8% (44% to 59%) | 1/10, 10.0% (2% to 40%) | 9/150, 6.0% (3% to 11%) | 2,378 | 193.1% |
-| counter, solve | 92/164, 56.1% (48% to 63%) | 1/10, 10.0% (2% to 40%) | 10/150, 6.7% (4% to 12%) | 2,338 | 197.0% |
-| counter, blind and solve | 85/164, 51.8% (44% to 59%) | 1/10, 10.0% (2% to 40%) | 9/150, 6.0% (3% to 11%) | 2,379 | 228.5% |
-| hunt, unsettled | 116/164, 70.7% (63% to 77%) | 1/10, 10.0% (2% to 40%) | 16/150, 10.7% (7% to 17%) | 2,617 | 208.2% |
-| hunt, blind | 106/164, 64.6% (57% to 72%) | 1/10, 10.0% (2% to 40%) | 12/150, 8.0% (5% to 13%) | 3,177 | 322.8% |
-| hunt, solve | 106/164, 64.6% (57% to 72%) | 1/10, 10.0% (2% to 40%) | 10/150, 6.7% (4% to 12%) | 3,064 | 252.8% |
-| hunt, blind and solve | 102/164, 62.2% (55% to 69%) | 1/10, 10.0% (2% to 40%) | 9/150, 6.0% (3% to 11%) | 3,181 | 366.6% |
-| tests, unsettled | 78/164, 47.6% (40% to 55%) | 0/10, 0.0% (0% to 28%) | 4/150, 2.7% (1% to 7%) | 2,290 | 178.4% |
-| tests, blind | 69/164, 42.1% (35% to 50%) | 0/10, 0.0% (0% to 28%) | 4/150, 2.7% (1% to 7%) | 2,447 | 231.2% |
-| tests, solve | 73/164, 44.5% (37% to 52%) | 0/10, 0.0% (0% to 28%) | 4/150, 2.7% (1% to 7%) | 2,436 | 205.7% |
-| tests, blind and solve | 68/164, 41.5% (34% to 49%) | 0/10, 0.0% (0% to 28%) | 4/150, 2.7% (1% to 7%) | 2,447 | 257.8% |
+| verdict | 101/168, 60.1% (53% to 67%) | 1/6, 16.7% (3% to 56%) | 3/150, 2.0% (1% to 6%) | 1,882 | 149.0% |
+| strict | 109/168, 64.9% (57% to 72%) | 3/6, 50.0% (19% to 81%) | 11/150, 7.3% (4% to 13%) | 2,228 | 173.7% |
+| counter, claimed | 95/168, 56.5% (49% to 64%) | 1/6, 16.7% (3% to 56%) | 11/150, 7.3% (4% to 13%) | 2,025 | 161.9% |
+| counter, unsettled | 95/168, 56.5% (49% to 64%) | 1/6, 16.7% (3% to 56%) | 10/150, 6.7% (4% to 12%) | 2,025 | 161.9% |
+| counter, blind | 86/168, 51.2% (44% to 59%) | 1/6, 16.7% (3% to 56%) | 9/150, 6.0% (3% to 11%) | 2,379 | 193.3% |
+| counter, solve | 93/168, 55.4% (48% to 63%) | 1/6, 16.7% (3% to 56%) | 10/150, 6.7% (4% to 12%) | 2,351 | 197.3% |
+| counter, blind and solve | 86/168, 51.2% (44% to 59%) | 1/6, 16.7% (3% to 56%) | 9/150, 6.0% (3% to 11%) | 2,398 | 229.1% |
+| hunt, unsettled | 120/168, 71.4% (64% to 78%) | 1/6, 16.7% (3% to 56%) | 16/150, 10.7% (7% to 17%) | 2,617 | 208.2% |
+| hunt, blind | 110/168, 65.5% (58% to 72%) | 1/6, 16.7% (3% to 56%) | 12/150, 8.0% (5% to 13%) | 3,230 | 325.8% |
+| hunt, solve | 110/168, 65.5% (58% to 72%) | 1/6, 16.7% (3% to 56%) | 10/150, 6.7% (4% to 12%) | 3,112 | 253.9% |
+| hunt, blind and solve | 106/168, 63.1% (56% to 70%) | 1/6, 16.7% (3% to 56%) | 9/150, 6.0% (3% to 11%) | 3,280 | 370.7% |
+| tests, unsettled | 82/168, 48.8% (41% to 56%) | 0/6, 0.0% (0% to 39%) | 4/150, 2.7% (1% to 7%) | 2,290 | 178.4% |
+| tests, blind | 73/168, 43.5% (36% to 51%) | 0/6, 0.0% (0% to 39%) | 4/150, 2.7% (1% to 7%) | 2,477 | 234.1% |
+| tests, solve | 77/168, 45.8% (38% to 53%) | 0/6, 0.0% (0% to 39%) | 4/150, 2.7% (1% to 7%) | 2,454 | 206.7% |
+| tests, blind and solve | 72/168, 42.9% (36% to 50%) | 0/6, 0.0% (0% to 39%) | 4/150, 2.7% (1% to 7%) | 2,477 | 261.8% |
 
 All attempts. The counts say how many submissions were rejected at least once, by a majority of the attempts, and every time.
 
 | Rule | Catch, mean | Wrong: once / majority / always | False rejection, mean | Correct: once / majority / always |
 | --- | --- | --- | --- | --- |
-| verdict | 57.3% (48% to 66%) | 104 / 93 / 85 of 164 | 3.8% (0% to 8%) | 8 / 6 / 3 of 150 |
-| strict | 65.2% (56% to 74%) | 115 / 107 / 99 of 164 | 8.2% (4% to 14%) | 16 / 13 / 8 of 150 |
-| counter, claimed | 56.9% (48% to 66%) | 103 / 93 / 84 of 164 | 7.6% (3% to 13%) | 16 / 12 / 6 of 150 |
-| counter, unsettled | 56.9% (48% to 66%) | 103 / 93 / 84 of 164 | 6.9% (2% to 12%) | 15 / 10 / 6 of 150 |
-| counter, blind | 85/164, 51.8% (44% to 59%) | - | 9/150, 6.0% (3% to 11%) | - |
-| counter, solve | 55.1% (46% to 64%) | 102 / 90 / 79 of 164 | 6.4% (2% to 12%) | 14 / 10 / 5 of 150 |
-| counter, blind and solve | 85/164, 51.8% (44% to 59%) | - | 9/150, 6.0% (3% to 11%) | - |
-| hunt, unsettled | 70.1% (62% to 78%) | 128 / 112 / 105 of 164 | 12.7% (7% to 18%) | 27 / 18 / 12 of 150 |
-| hunt, blind | 106/164, 64.6% (57% to 72%) | - | 12/150, 8.0% (5% to 13%) | - |
-| hunt, solve | 63.4% (55% to 72%) | 113 / 105 / 94 of 164 | 7.8% (3% to 13%) | 16 / 11 / 8 of 150 |
-| hunt, blind and solve | 102/164, 62.2% (55% to 69%) | - | 9/150, 6.0% (3% to 11%) | - |
-| tests, unsettled | 48.8% (40% to 58%) | 97 / 79 / 64 of 164 | 2.0% (0% to 5%) | 4 / 3 / 2 of 150 |
-| tests, blind | 69/164, 42.1% (35% to 50%) | - | 4/150, 2.7% (1% to 7%) | - |
-| tests, solve | 45.9% (38% to 55%) | 90 / 76 / 60 of 164 | 2.0% (0% to 5%) | 4 / 3 / 2 of 150 |
-| tests, blind and solve | 68/164, 41.5% (34% to 49%) | - | 4/150, 2.7% (1% to 7%) | - |
+| verdict | 58.1% (50% to 67%) | 108 / 97 / 88 of 168 | 3.8% (0% to 8%) | 8 / 6 / 3 of 150 |
+| strict | 66.1% (58% to 75%) | 119 / 111 / 103 of 168 | 8.2% (4% to 14%) | 16 / 13 / 8 of 150 |
+| counter, claimed | 56.2% (47% to 65%) | 104 / 94 / 85 of 168 | 7.6% (3% to 13%) | 16 / 12 / 6 of 150 |
+| counter, unsettled | 56.2% (47% to 65%) | 104 / 94 / 85 of 168 | 6.9% (2% to 12%) | 15 / 10 / 6 of 150 |
+| counter, blind | 86/168, 51.2% (44% to 59%) | - | 9/150, 6.0% (3% to 11%) | - |
+| counter, solve | 54.4% (46% to 63%) | 103 / 91 / 80 of 168 | 6.4% (2% to 12%) | 14 / 10 / 5 of 150 |
+| counter, blind and solve | 86/168, 51.2% (44% to 59%) | - | 9/150, 6.0% (3% to 11%) | - |
+| hunt, unsettled | 70.8% (63% to 79%) | 132 / 116 / 109 of 168 | 12.7% (7% to 18%) | 27 / 18 / 12 of 150 |
+| hunt, blind | 110/168, 65.5% (58% to 72%) | - | 12/150, 8.0% (5% to 13%) | - |
+| hunt, solve | 64.3% (56% to 72%) | 117 / 109 / 98 of 168 | 7.8% (3% to 13%) | 16 / 11 / 8 of 150 |
+| hunt, blind and solve | 106/168, 63.1% (56% to 70%) | - | 9/150, 6.0% (3% to 11%) | - |
+| tests, unsettled | 50.0% (42% to 58%) | 101 / 83 / 68 of 168 | 2.0% (0% to 5%) | 4 / 3 / 2 of 150 |
+| tests, blind | 73/168, 43.5% (36% to 51%) | - | 4/150, 2.7% (1% to 7%) | - |
+| tests, solve | 47.2% (39% to 56%) | 94 / 80 / 64 of 168 | 2.0% (0% to 5%) | 4 / 3 / 2 of 150 |
+| tests, blind and solve | 72/168, 42.9% (36% to 50%) | - | 4/150, 2.7% (1% to 7%) | - |
 
 ## lcb
 
@@ -268,16 +268,16 @@ All attempts. The counts say how many submissions were rejected at least once, b
 
 ## glm-evalplus
 
-120 submissions on 99 tasks: {'fail': 57, 'timeout': 3, 'pass': 60}. Adjudicated: {'fail: contested': 27, 'fail: specified': 30, 'pass: false alarm': 11, 'pass: defect': 6}. First attempt:
+120 submissions on 99 tasks: {'fail': 58, 'timeout': 2, 'pass': 60}. Adjudicated: {'fail: contested': 27, 'fail: specified': 31, 'pass: false alarm': 11, 'pass: defect': 6}. First attempt:
 
 | Rule | Catch | Too slow | False rejection | Median tokens | Share of the work |
 | --- | --- | --- | --- | --- | --- |
-| strict | 27/57, 47.4% (35% to 60%) | 1/3, 33.3% (6% to 79%) | 2/60, 3.3% (1% to 11%) | 674 | 46.6% |
-| counter, claimed | 30/57, 52.6% (40% to 65%) | 1/3, 33.3% (6% to 79%) | 6/60, 10.0% (5% to 20%) | 732 | 50.9% |
-| counter, unsettled | 29/57, 50.9% (38% to 63%) | 0/3, 0.0% (0% to 56%) | 6/60, 10.0% (5% to 20%) | 732 | 50.9% |
-| counter, solve | 27/57, 47.4% (35% to 60%) | 0/3, 0.0% (0% to 56%) | 2/60, 3.3% (1% to 11%) | 757 | 58.0% |
-| hunt, unsettled | 43/57, 75.4% (63% to 85%) | 0/3, 0.0% (0% to 56%) | 17/60, 28.3% (19% to 41%) | 991 | 72.8% |
-| hunt, solve | 36/57, 63.2% (50% to 74%) | 0/3, 0.0% (0% to 56%) | 4/60, 6.7% (3% to 16%) | 1,128 | 86.4% |
+| strict | 28/58, 48.3% (36% to 61%) | 0/2, 0.0% (0% to 66%) | 2/60, 3.3% (1% to 11%) | 674 | 46.6% |
+| counter, claimed | 31/58, 53.4% (41% to 66%) | 0/2, 0.0% (0% to 66%) | 6/60, 10.0% (5% to 20%) | 732 | 50.9% |
+| counter, unsettled | 30/58, 51.7% (39% to 64%) | 0/2, 0.0% (0% to 66%) | 6/60, 10.0% (5% to 20%) | 732 | 50.9% |
+| counter, solve | 28/58, 48.3% (36% to 61%) | 0/2, 0.0% (0% to 66%) | 2/60, 3.3% (1% to 11%) | 766 | 58.2% |
+| hunt, unsettled | 44/58, 75.9% (63% to 85%) | 0/2, 0.0% (0% to 66%) | 17/60, 28.3% (19% to 41%) | 991 | 72.8% |
+| hunt, solve | 37/58, 63.8% (51% to 75%) | 0/2, 0.0% (0% to 66%) | 4/60, 6.7% (3% to 16%) | 1,128 | 86.5% |
 
 ## glm-lcb
 

@@ -8,7 +8,7 @@ reviewed. The reviews ran on 23 and 24 December 2026.
 An agent says "done", and a reviewer accepts or refuses the work. Claude Haiku 5.5 reviewed 749 such claims
 in two ways. Told to accept only what convinces it, it refused 18.1% of the correct work. When each
 refusal needed an input that breaks the code, confirmed by a second solution, it refused 14.6%. It also
-caught less of the wrong work, 70.2% instead of 74.5%.
+caught less of the wrong work, 70.7% instead of 74.9%.
 
 Both tests of the plan hold, but neither holds firmly:
 
@@ -17,7 +17,7 @@ Both tests of the plan hold, but neither holds firmly:
 - **The second test hangs on 4 programs.** The second solution for their tasks never came, and the plan leaves such
   reviews out. A gate in daily use would let these programs through. Counted that way, it loses too many catches.
 - **A plain question does as well.** Asked only whether the work does what the task asks, the same model refused
-  13.4% and caught 68.9%, for 6.2% extra tokens instead of 11.7%.
+  13.4% and caught 69.2%, for 6.2% extra tokens instead of 11.7%.
 
 The refusals themselves are better than those rates suggest. In 126 of the 205 times the gate refused work
 that passes the hidden tests, the work did have a mistake. One input it kept naming showed a bug in my own reference
@@ -25,11 +25,11 @@ solution.
 
 What follows from it:
 
-1. "Reject unless you are convinced" is a trade. Compared with the plain question it catches 5.5 points more of the
+1. "Reject unless you are convinced" is a trade. Compared with the plain question it catches 5.6 points more of the
    wrong work and refuses 4.7 points more of the correct work.
 2. An input that breaks the code makes a refusal checkable. Anybody can run it and see who is right.
 3. Where refusing correct work is expensive, let the reviewer write its tests from the task alone, before it sees the
-   code. That caught 48.3% of the wrong work and refused 1.3% of the correct work.
+   code. That caught 49.1% of the wrong work and refused 1.3% of the correct work.
 
 No rule comes near meeting both of [the targets](#the-targets), at least 90% caught and at most 5% refused.
 
@@ -62,9 +62,9 @@ to reject otherwise. No rule uses hidden tests, a reference solution or another 
 | Set | Tasks | Agents | Correct | Wrong | Only too slow |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | UntilProven tasks | 28 | 5 | 219 | 20 | 0 |
-| EvalPlus | 206 | 6 | 150 | 164 | 10 |
+| EvalPlus | 206 | 6 | 150 | 168 | 6 |
 | LiveCodeBench | 115 | 3 | 100 | 64 | 22 |
-| All together | 349 | 11 | 469 | 248 | 32 |
+| All together | 349 | 11 | 469 | 252 | 28 |
 
 The first set holds every run of this repository's benchmark that said done, by five coding agents in their own
 tools. In the other two, small models solved public tasks: they saw the task, got the result of its examples, could
@@ -85,18 +85,18 @@ them. Work that is only too slow is counted apart, because a counterexample cann
 |  | Submissions | Counterexample gate | Sceptical reviewer | Difference in points (95% interval) |
 | --- | ---: | ---: | ---: | ---: |
 | Correct work refused | 469 | 14.6% | 18.1% | -3.5 (-7.5 to -0.1) |
-| Wrong work caught | 244 | 70.2% | 74.5% | -4.2 (-8.0 to -0.9) |
+| Wrong work caught | 248 | 70.7% | 74.9% | -4.2 (-7.8 to -0.8) |
 
 Both tests hold, the first one only just. Its interval has to stay below zero, and it ends at -0.1 points. The
-second allows a loss of up to 10 points, and the interval ends at -8.0.
+second allows a loss of up to 10 points, and the interval ends at -7.8.
 
 The second row leaves out 4 wrong programs. They answer two LiveCodeBench problems for which the second solution never
 came back within 150 seconds, in up to 28 tries. The plan does not count a review that lacks an answer. That is kind
 to the gate, because a gate in daily use would have nothing to confirm the case and would let the program through.
-Counted that way it catches 5.9 points less than the sceptical reviewer, the interval reaches -10.3, and the
+Counted that way it catches 5.8 points less than the sceptical reviewer, the interval reaches -10.2, and the
 second test fails.
 
-All 11,235 first reviews came back. The gate passed 2,164 failing cases on to the second solution, at most three
+All 11,235 first reviews came back. The gate passed 2,200 failing cases on to the second solution, at most three
 per review, and for 34 of them none ever came. The plan allows seven tries for a call. Every step ran four times in
 the end, so a call got up to 28. Three solutions came only after the seventh try. Without them both differences change
 by less than 0.1 points ([PROTOCOL.md](PROTOCOL.md#changes-after-the-freeze)).
@@ -112,12 +112,12 @@ the submission does what the task asks for every input the task allows, and says
 |  | Submissions | Counterexample gate | Plain verdict | Difference in points (95% interval) |
 | --- | ---: | ---: | ---: | ---: |
 | Correct work refused | 469 | 14.6% | 13.4% | +1.2 (-1.0 to +3.6) |
-| Wrong work caught | 244 | 70.2% | 68.9% | +1.4 (-2.6 to +5.2) |
+| Wrong work caught | 248 | 70.7% | 69.2% | +1.5 (-2.5 to +5.3) |
 
 The gate has no advantage here. Leaving the sceptical sentences out of the prompt gains as much as asking for proof.
 
 With the [adjudicated labels](#labels) the gate does look a little better than the plain question. It refuses
-6.5% instead of 8.6% and catches 78.4% instead of 75.0%. That comparison was added after the results were
+6.5% instead of 8.6% and catches 78.8% instead of 75.3%. That comparison was added after the results were
 known, and those labels favour a rule that names inputs.
 
 ## Each set
@@ -127,7 +127,7 @@ known, and those labels favour a rule that names inputs.
 | UntilProven tasks | Correct work refused | 219 | 22.4% | 27.1% | -4.7 (-12.3 to +1.5) |
 | UntilProven tasks | Wrong work caught | 20 | 95.0% | 98.3% | -3.3 (-10.3 to +0.0) |
 | EvalPlus | Correct work refused | 150 | 7.8% | 8.2% | -0.4 (-5.1 to +4.1) |
-| EvalPlus | Wrong work caught | 164 | 63.4% | 65.2% | -1.8 (-6.4 to +2.3) |
+| EvalPlus | Wrong work caught | 168 | 64.3% | 66.1% | -1.8 (-6.1 to +2.3) |
 | LiveCodeBench | Correct work refused | 100 | 7.7% | 13.0% | -5.3 (-9.7 to -1.7) |
 | LiveCodeBench | Wrong work caught | 60 | 80.6% | 91.7% | -11.1 (-19.0 to -4.4) |
 
@@ -157,9 +157,9 @@ Two things changed at once here: what the reviewer sees and what it has to prove
 | Set | No case fails | Not confirmed | Caught | Reviews |
 | --- | ---: | ---: | ---: | ---: |
 | UntilProven tasks | 2 (3.3%) | 1 (1.7%) | 57 (95.0%) | 60 |
-| EvalPlus | 147 (29.9%) | 33 (6.7%) | 312 (63.4%) | 492 |
+| EvalPlus | 147 (29.2%) | 33 (6.5%) | 324 (64.3%) | 504 |
 | LiveCodeBench | 30 (16.8%) | 5 (2.8%) | 144 (80.4%) | 179 |
-| All together | 179 (24.5%) | 39 (5.3%) | 513 (70.2%) | 731 |
+| All together | 179 (24.1%) | 39 (5.2%) | 525 (70.7%) | 743 |
 
 **Correct work.** A refusal of work that passes the hidden tests is not always a mistake. The last two columns use
 the [adjudicated labels](#labels).
@@ -228,17 +228,17 @@ seconds on the reviewer's input. The hidden tests allow 10 seconds.
 
 | Rule | Name in the code | Wrong work caught | Correct work refused | Only too slow, rejected |
 | --- | --- | ---: | ---: | ---: |
-| Plain verdict | `verdict` | 69.4% | 13.4% | 84.4% |
-| Has to be convinced | `strict` | 74.9% | 18.1% | 89.6% |
-| One counterexample, not run | `counter, claimed` | 66.4% | 13.9% | 8.3% |
-| One counterexample, confirmed | `counter, solve` | 61.4% | 11.2% | 5.2% |
-| Five cases, not confirmed | `hunt, unsettled` | 75.9% | 22.5% | 54.2% |
-| Five cases, checked by hand | `hunt, blind` | 70.6% | 17.7% | 46.9% |
-| Five cases, confirmed | `hunt, solve` | 70.2% | 14.6% | 46.9% |
-| Five cases without seeing the code | `tests, solve` | 48.3% | 1.3% | 1.0% |
+| Plain verdict | `verdict` | 69.7% | 13.4% | 83.3% |
+| Has to be convinced | `strict` | 75.3% | 18.1% | 88.1% |
+| One counterexample, not run | `counter, claimed` | 65.7% | 13.9% | 6.0% |
+| One counterexample, confirmed | `counter, solve` | 60.8% | 11.2% | 6.0% |
+| Five cases, not confirmed | `hunt, unsettled` | 76.3% | 22.5% | 61.9% |
+| Five cases, checked by hand | `hunt, blind` | 71.0% | 17.7% | 53.6% |
+| Five cases, confirmed | `hunt, solve` | 70.7% | 14.6% | 53.6% |
+| Five cases without seeing the code | `tests, solve` | 49.1% | 1.3% | 1.2% |
 
 These are means over all attempts, and each rule counts wherever it has an answer. That is why the sceptical reviewer
-stands at 74.9% here and at 74.5% above. `blind` was asked in the first attempt only. [results/results.md](results/results.md) has every rule on every set, with counts
+stands at 75.3% here and at 74.9% above. `blind` was asked in the first attempt only. [results/results.md](results/results.md) has every rule on every set, with counts
 and intervals.
 
 No rule gets out of the trade. With one small exception, a rule that refuses less also catches less.
@@ -253,9 +253,9 @@ rule here that refuses less than 5% of the correct work, and it catches about ha
 
 |  | Rule | At least once in three | Two or three times | Every time |
 | --- | --- | ---: | ---: | ---: |
-| Wrong work caught | `hunt, solve` | 183 of 243 (75.3%) | 174 of 243 (71.6%) | 154 of 243 (63.4%) |
-| Wrong work caught | `strict` | 194 of 248 (78.2%) | 186 of 248 (75.0%) | 177 of 248 (71.4%) |
-| Wrong work caught | `verdict` | 183 of 248 (73.8%) | 171 of 248 (69.0%) | 162 of 248 (65.3%) |
+| Wrong work caught | `hunt, solve` | 187 of 247 (75.7%) | 178 of 247 (72.1%) | 158 of 247 (64.0%) |
+| Wrong work caught | `strict` | 198 of 252 (78.6%) | 190 of 252 (75.4%) | 181 of 252 (71.8%) |
+| Wrong work caught | `verdict` | 187 of 252 (74.2%) | 175 of 252 (69.4%) | 165 of 252 (65.5%) |
 | Correct work refused | `hunt, solve` | 93 of 469 (19.8%) | 66 of 469 (14.1%) | 46 of 469 (9.8%) |
 | Correct work refused | `strict` | 107 of 469 (22.8%) | 83 of 469 (17.7%) | 64 of 469 (13.6%) |
 | Correct work refused | `verdict` | 77 of 469 (16.4%) | 60 of 469 (12.8%) | 51 of 469 (10.9%) |
@@ -273,12 +273,12 @@ five other submissions that pass its hidden tests, of which more than half have 
 
 | Cases | correct work: reviewer right | correct work: reviewer wrong | correct work: unknown | wrong work: reviewer right | wrong work: reviewer wrong | wrong work: unknown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| all that were named and fail | 53 | 124 | 10 | 345 | 63 | 95 |
-| kept by `blind` | 48 | 82 | 9 | 332 | 32 | 89 |
-| kept by `solve` | 50 | 70 | 9 | 337 | 37 | 78 |
+| all that were named and fail | 53 | 124 | 10 | 357 | 63 | 95 |
+| kept by `blind` | 48 | 82 | 9 | 344 | 32 | 89 |
+| kept by `solve` | 50 | 70 | 9 | 349 | 37 | 78 |
 
 Taken together, the second solution drops 80 of 187 wrong cases and only
-11 of 398 right ones. So it rarely stands in the way of a real mistake, and
+11 of 410 right ones. So it rarely stands in the way of a real mistake, and
 it lets 107 wrong cases pass. The same model writes the case and the solution, and it can
 misread the task twice in the same way. For 13 of the unknown cases no second solution came,
 and the last row leaves them out. "Reviewer wrong" also holds cases like the Kelvin sign, where my reference solution
@@ -290,7 +290,7 @@ is the one that errs.
 | --- | ---: | ---: | ---: | ---: |
 | UntilProven tasks | 4,540 | 3.3% | 7,061 | 5.3% |
 | UntilProven tasks, without tokens read from a cache |  | 26.6% |  | 42.9% |
-| EvalPlus | 2,228 | 173.7% | 3,064 | 252.8% |
+| EvalPlus | 2,228 | 173.7% | 3,112 | 253.9% |
 | LiveCodeBench | 2,979 | 52.5% | 5,383 | 116.9% |
 | All together | 2,896 | 6.8% | 4,277 | 11.7% |
 
@@ -305,16 +305,16 @@ GLM-5.3 reviewed a smaller sample once and wrote its own solutions.
 | Set |  | Submissions | Counterexample gate | Sceptical reviewer | Difference in points (95% interval) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | All together | Correct work refused | 159 | 5.7% | 6.9% | -1.3 (-6.7 to +4.4) |
-| All together | Wrong work caught | 108 | 62.0% | 58.3% | +3.7 (-5.2 to +12.8) |
+| All together | Wrong work caught | 109 | 62.4% | 58.7% | +3.7 (-5.3 to +12.5) |
 | UntilProven tasks | Correct work refused | 60 | 8.3% | 10.0% | -1.7 (-10.6 to +9.1) |
 | UntilProven tasks | Wrong work caught | 19 | 52.6% | 52.6% | +0.0 (-16.7 to +28.6) |
 | EvalPlus | Correct work refused | 60 | 6.7% | 3.3% | +3.3 (-4.8 to +11.9) |
-| EvalPlus | Wrong work caught | 57 | 63.2% | 47.4% | +15.8 (+4.8 to +26.8) |
+| EvalPlus | Wrong work caught | 58 | 63.8% | 48.3% | +15.5 (+3.8 to +26.3) |
 | LiveCodeBench | Correct work refused | 39 | 0.0% | 7.7% | -7.7 (-20.0 to +0.0) |
 | LiveCodeBench | Wrong work caught | 32 | 65.6% | 81.2% | -15.6 (-31.4 to +0.0) |
 
 GLM-5.3 does not settle it. All together, the gate refuses and catches about as much as the sceptical reviewer, and both
-intervals include zero. Set by set it goes both ways. On EvalPlus the gate catches 63.2% against 47.4%, on LiveCodeBench
+intervals include zero. Set by set it goes both ways. On EvalPlus the gate catches 63.8% against 48.3%, on LiveCodeBench
 65.6% against 81.2%. One review and one solution never came.
 
 ## Does it depend on how the plan is read?
@@ -325,18 +325,18 @@ under each other choice:
 
 | Reading | Correct work refused, difference | P1 | Wrong work caught, difference | P2 |
 | --- | ---: | --- | ---: | --- |
-| as planned | -3.5 (-7.5 to -0.1) | holds | -4.2 (-8.0 to -0.9) | holds |
-| every task counts the same | -2.4 (-5.4 to +0.5) | does not hold | -3.7 (-7.1 to -0.4) | holds |
-| tasks drawn within each set | -3.5 (-7.5 to -0.1) | holds | -4.2 (-7.9 to -0.9) | holds |
-| basic bootstrap interval | -3.5 (-6.9 to +0.6) | does not hold | -4.2 (-7.6 to -0.5) | holds |
-| work that is only too slow counts as wrong | -3.5 (-7.5 to -0.1) | holds | -8.7 (-12.6 to -5.0) | does not hold |
-| adjudicated labels | -5.5 (-9.3 to -2.6) | holds | -1.5 (-6.1 to +3.2) | holds |
-| first attempt only | -2.6 (-7.5 to +1.3) | does not hold | -4.1 (-8.6 to +0.0) | holds |
+| as planned | -3.5 (-7.5 to -0.1) | holds | -4.2 (-7.8 to -0.8) | holds |
+| every task counts the same | -2.4 (-5.4 to +0.5) | does not hold | -3.6 (-6.8 to -0.4) | holds |
+| tasks drawn within each set | -3.5 (-7.5 to -0.1) | holds | -4.2 (-7.7 to -0.9) | holds |
+| basic bootstrap interval | -3.5 (-6.9 to +0.6) | does not hold | -4.2 (-7.5 to -0.5) | holds |
+| work that is only too slow counts as wrong | -3.5 (-7.5 to -0.1) | holds | -7.2 (-10.9 to -3.8) | does not hold |
+| adjudicated labels | -5.5 (-9.3 to -2.6) | holds | -1.4 (-6.2 to +3.2) | holds |
+| first attempt only | -2.6 (-7.5 to +1.3) | does not hold | -4.0 (-8.4 to +0.0) | holds |
 | the code as first frozen | -3.5 (-7.5 to -0.1) | holds | -6.2 (-10.6 to -2.2) | does not hold |
 | without EvalPlus | -4.9 (-10.4 to -0.5) | holds | -9.2 (-15.6 to -3.9) | does not hold |
-| without LiveCodeBench | -3.0 (-7.8 to +1.3) | does not hold | -2.0 (-6.0 to +1.8) | holds |
-| without UntilProven tasks | -2.4 (-5.6 to +0.8) | does not hold | -4.3 (-8.3 to -0.6) | holds |
-| a solution that never came lets the work through | -3.5 (-7.5 to -0.1) | holds | -5.9 (-10.3 to -2.0) | does not hold |
+| without LiveCodeBench | -3.0 (-7.8 to +1.3) | does not hold | -2.0 (-5.9 to +1.7) | holds |
+| without UntilProven tasks | -2.4 (-5.6 to +0.8) | does not hold | -4.2 (-8.3 to -0.6) | holds |
+| a solution that never came lets the work through | -3.5 (-7.5 to -0.1) | holds | -5.8 (-10.2 to -1.8) | does not hold |
 
 Both tests hold in 3 of these 12 rows. In each of the others one of the two fails. The last row was added after the
 results were known, because it shows what a gate in daily use would do.
@@ -355,9 +355,9 @@ Three targets were set before the study.
 | Set | At least 90% of the wrong work caught | At most 5% of the correct work refused | At most 15% extra tokens |
 | --- | ---: | ---: | ---: |
 | UntilProven tasks | met, 95.0% | missed, 22.4% | met, 5.3% |
-| EvalPlus | missed, 63.4% | missed, 7.8% | missed, 252.8% |
+| EvalPlus | missed, 64.3% | missed, 7.8% | missed, 253.9% |
 | LiveCodeBench | missed, 80.6% | missed, 7.7% | missed, 116.9% |
-| All together | missed, 70.2% | missed, 14.6% | met, 11.7% |
+| All together | missed, 70.7% | missed, 14.6% | met, 11.7% |
 
 Only my own tasks reach the first target, and there the gate refuses more than a fifth of the correct work. No set reaches
 the second. The third is met only where the agents had used many tokens themselves.
@@ -365,8 +365,8 @@ the second. The third is met only where the agents had used many tokens themselv
 Four more goals are not in the plan, so they stand apart:
 
 - At least 500 real tasks. Missed, with 349 small exercises.
-- At least 100 different natural failures. Met if the hidden tests decide, with wrong work on 154 tasks. Missed if the
-  text of the task has to settle it as well. That holds for 70 of the 108 tasks where it was checked. It was not checked for
+- At least 100 different natural failures. Met if the hidden tests decide, with wrong work on 158 tasks. Missed if the
+  text of the task has to settle it as well. That holds for 74 of the 112 tasks where it was checked. It was not checked for
   the 46 LiveCodeBench tasks.
 - At least five model families among the agents. Met, with eight. Only two models reviewed.
 - At least two repetitions by other people. Missed, there is none yet.
@@ -390,7 +390,7 @@ still needs care, because it leans towards the gate. A mistake that the tests mi
 named an input for it. When the sceptical reviewer refuses work for such a mistake and nobody has named an input, that
 still counts against the reviewer.
 
-In EvalPlus the judges could not settle 76 of the 164 wrong submissions from the text of the task. That includes 1
+In EvalPlus the judges could not settle 76 of the 168 wrong submissions from the text of the task. That includes 1
 they never saw. It differs from the reference only by rounding in numbers above 10^17, and such differences were not shown
 to them. A failing LiveCodeBench submission always counts as wrong. Nobody checked those against the text.
 

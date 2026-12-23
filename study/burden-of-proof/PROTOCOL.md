@@ -210,7 +210,9 @@ Points 1 and 2 concern four submissions of `evalplus`, all by Mistral Small 3.2 
 `humaneval-4`, `humaneval-78` and `humaneval-138` the worker wrote its line `STATUS: DONE` into the code. In `mbpp-273` it
 renamed the function. `humaneval-138` is also in `glm-evalplus`. `freeze.json` holds the old and the new labels
 (`study.py relabel`). I knew the results when I made this correction. Point 1 counts against the gate and point 2 for it,
-so the report shows the main comparison with both, with only the first, and with neither.
+so the report shows the main comparison with both, with only the first, and with neither. No review was repeated. A second
+source had never been asked about these cases, so 43 answers are new: 32 from Claude Haiku 5.5, 1 from GLM-5.3 and 10 from
+the two judges of `evalplus`. Each came at the first try.
 
 Two checks say that nothing else is affected. Every named case of every set ran again with the new code, and apart from
 these four programs the outcomes are the stored ones. Two programs that need about six seconds ran out of time while the
