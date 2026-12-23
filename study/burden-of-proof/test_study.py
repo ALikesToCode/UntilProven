@@ -23,6 +23,8 @@ import freeze  # noqa: E402
 import lcb  # noqa: E402
 import own_reviewer  # noqa: E402
 import prompts  # noqa: E402
+import readings  # noqa: E402
+import recount  # noqa: E402
 import referee  # noqa: E402
 import review  # noqa: E402
 import sandbox  # noqa: E402
@@ -312,6 +314,49 @@ class AfterTheFreeze(unittest.TestCase):
         both = own_reviewer.decided(["dev-lcb"], [{"run": u["run"], "reject": r} for u in analyze.load("dev-lcb") for r in (True, False)])["dev-lcb"]
         self.assertEqual(analyze.rate(both, lambda arms: arms["yours"]["reject"], None)["rate"], 0.5)
         self.assertEqual(analyze.rate(both, analyze.rules_for(analyze.CONFIG["sets"]["dev-lcb"])["strict"], None)["n"], 16)
+
+    def test_a_second_count_from_the_protocol_alone_finds_the_same_numbers(self):
+        """recount.py was written without a look at analyze.py. Its draws differ, so intervals agree only closely."""
+        published = json.loads((analyze.RESULTS / "results.json").read_text())
+        groups = [g for title, g in analyze.CONFIG["report"].items() if title in published["main"] and analyze.CONFIG["sets"][g[0]]["reviewer"] == recount.MODEL]
+        titles = [t for t, g in analyze.CONFIG["report"].items() if g in groups]
+        self.assertTrue(groups)
+        for title, group in zip(titles, groups):
+            again = recount.recount_files([str(analyze.RESULTS / f"records-{n}.jsonl") for n in group])
+            pairs = [(published[ours][title], again[theirs]) for ours, theirs in (
+                ("main", "pooled"), ("main, adjudicated labels", "pooled, adjudicated labels"), (analyze.NEUTRAL, "pooled, against verdict"))]  # fmt: skip
+            pairs += [(published["main, by set"][n], again["sets"][f"records-{n}.jsonl"]["main"]) for n in group]
+            for ours, theirs in pairs:
+                for side, x in zip(("P1", "P2"), ours.values()):
+                    y = theirs[side]
+                    self.assertEqual((x["n"], bool(x.get("holds"))), (y["n"], y["holds"]))
+                    if x["n"]:
+                        for a, b in ((x["gate"]["rate"], y["gate"]), (x["base"]["rate"], y["base"]), (x["difference"], y["difference"])):
+                            self.assertAlmostEqual(a, b)
+                        for a, b in zip(x["by task"], (y["low"], y["high"])):
+                            self.assertAlmostEqual(a, b, delta=0.02)
+            for n in group:
+                for table in ("rules", "rules, adjudicated labels"):
+                    for rule, theirs in again["sets"][f"records-{n}.jsonl"][table].items():
+                        ours = published["sets"][n][table][rule]
+                        for part in ("catch", "slow", "false rejection"):
+                            self.assertEqual((ours[part].get("k", 0), ours[part]["n"]), (theirs[part]["k"], theirs[part]["n"]), (n, rule, part))
+                        for part in ("wrong, repeated", "correct, repeated"):
+                            if part in ours:
+                                self.assertEqual({k: ours[part][k] for k in theirs[part]}, theirs[part], (n, rule, part))
+                        self.assertAlmostEqual(published["sets"][n]["tokens"][rule]["share of the work"], again["sets"][f"records-{n}.jsonl"]["tokens"][rule]["share of the work"])
+
+    def test_other_readings_of_the_plan_start_from_the_same_result(self):
+        group = analyze.CONFIG["report"]["Development sets, used to choose the rules"]
+        found = readings.readings(group)
+        good, bad, way = found["as planned"]
+        main = json.loads((analyze.RESULTS / "results.json").read_text())["main"]["Development sets, used to choose the rules"]
+        for rows, side in ((good, "P1 false rejections"), (bad, "P2 catches")):
+            for a, b in zip(way(rows), (main[side]["difference"], *main[side]["by task"])):
+                self.assertAlmostEqual(a, b)
+        self.assertEqual(len(found["work that is only too slow counts as wrong"][1]), len(bad) + 3)
+        self.assertEqual({name for name, _, _ in found["without lcb"][0]}, {"untilproven", "evalplus"})
+        self.assertAlmostEqual(readings.within_sets([("a", "t", 1.0), ("b", "u", 0.0)])[1], 0.5)
 
     def test_the_end_of_an_axis_is_the_next_ten(self):
         self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])

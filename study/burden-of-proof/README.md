@@ -16,8 +16,12 @@ The plan is in [PROTOCOL.md](PROTOCOL.md), fixed before the held-out sets were r
 | [referee.py](referee.py), [adjudicate.py](adjudicate.py) | Who was right about a disputed case. Only the analysis uses it |
 | [analyze.py](analyze.py), [stats.py](stats.py) | The numbers and their intervals |
 | [config.json](config.json), [freeze.py](freeze.py), `freeze.json` | The sets, the models, and the digests of all of the above |
-| [breakdown.py](breakdown.py), [charts.py](charts.py), [audit.py](audit.py), [own_reviewer.py](own_reviewer.py) | Written after the freeze. They read the records and decide nothing |
 | `results/` | One record per submission with every decision, and the tables |
+| [recount.py](recount.py) | A second count, written from the protocol without a look at `analyze.py`. A test compares the two |
+| [readings.py](readings.py) | The main comparison under other readings of the plan |
+| [breakdown.py](breakdown.py), [charts.py](charts.py), [audit.py](audit.py), [own_reviewer.py](own_reviewer.py) | Where misses and false alarms come from, the charts, a page for people to judge cases, a test for your own reviewer |
+
+The last three rows were written after the freeze. They read the records and change no result.
 
 ## Replay the numbers
 
