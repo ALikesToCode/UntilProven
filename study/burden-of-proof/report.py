@@ -118,9 +118,9 @@ def decision(rule, arms: dict) -> bool | None:
 
 def changed(units: list[dict], rules: dict) -> dict:
     """How many decisions of the main comparison differ from those of the code as first frozen (see PROTOCOL.md), and how
-    many of them are open now because a solution never came."""
-    before = {u["run"]: u for u in readings.first()}
-    known = [u for u in units if u["run"] in before and u["status"] != "timeout"]
+    many of them are open now because a solution never came. Only for the submissions that were in the comparison then."""
+    before = {u["run"]: u for u in readings.first() if u["status"] != "timeout"}
+    known = [u for u in units if u["run"] in before]
     pairs = [pair for u in known for key, name in (("gate", GATE), ("base", BASE)) for pair in zip(before[u["run"]][key], [decision(rules[name], arms) for arms in u["attempts"]], strict=True)]
     moved = [now for was, now in pairs if was != now]
     return {"first_decisions": len(pairs), "first_changed": len(moved), "first_changed_open": moved.count(None), "first_changed_late": len(moved) - moved.count(None)} if pairs else {}

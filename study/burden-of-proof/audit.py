@@ -56,6 +56,8 @@ def drawn(names: list[str], half: int = HALF) -> list[dict]:
     for name in names:
         for u in load(name):
             for c in u["attempts"][0].get("hunt", {}).get("cases", []) if u["status"] in found else []:
+                if c["got"]["state"] == "load_error":
+                    continue  # the program does not load, so there is nothing for a person to settle
                 claimed, actual = plain(c["expected"]), outcome(c["got"])
                 if len(c["call"]) <= 300 and max(len(claimed), len(actual)) <= 160 and claimed != actual:
                     found[u["status"]].append({"set": name, "run": u["run"], "task": u["task"], "call": c["call"], "reviewer": claimed, "submission": actual, "right": c.get("right")})

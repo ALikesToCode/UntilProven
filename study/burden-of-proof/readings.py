@@ -6,7 +6,7 @@
 PROTOCOL.md leaves some choices open: how to weigh tasks with several submissions, which kind of bootstrap interval,
 what to do with work that is only too slow. A second count written from the protocol alone (recount.py) listed them.
 This prints the main comparison under each other reading. Written before the held-out results were read, except for the
-last reading, `UNANSWERED`.
+last reading, `UNANSWERED`, and for `last_correction`, which shows what the correction of 24 December changed.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import json
 import random
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from statistics import fmean
 
 import stats
@@ -29,6 +30,11 @@ UNANSWERED = "a solution that never came lets the work through"
 def without_an_answer(arms: dict) -> bool:
     """The gate as it would work in daily use: when no solution comes, nothing is confirmed and the work goes through."""
     return any(c["settled"].get(arms["_solve"], {}).get("agrees") for c in arms["hunt"]["cases"])
+
+
+def does_not_load(u: dict) -> bool:
+    """A program that fails before any input runs: it does not load, or lacks what the task asks for."""
+    return any(c["got"]["state"] == "load_error" for arms in u["attempts"] for a in arms.values() if isinstance(a, dict) for c in a.get("cases", []))
 
 
 def rows(units: list[dict], spec: dict, wanted: tuple[str, ...], base: str = BASE, attempts: int | None = None, rule: Rule | None = None) -> list[Row]:
@@ -103,13 +109,27 @@ def readings(group: list[str]) -> dict[str, tuple]:
     return out
 
 
+def last_correction(group: list[str]) -> dict[str, tuple]:
+    """The main comparison with and without the correction made after the results were read (see PROTOCOL.md). Before it,
+    a program that does not load counted as only too slow, and no case could reject it."""
+    units, spec = [u for name in group for u in load(name)], CONFIG["sets"][group[0]]
+    dead = {(u["set"], u["run"]) for u in units if does_not_load(u)}
+    good, gate = rows(units, spec, ("pass",)), rules_for(spec)[GATE]
+    lets_them_through = lambda u: (lambda arms: False) if (u["set"], u["run"]) in dead else gate  # noqa: E731
+    return {
+        "labels and rule corrected, the main result": (good, rows(units, spec, ("fail",)), planned),
+        "only the labels corrected": (good, [r for u in units for r in rows([u], spec, ("fail",), rule=lets_them_through(u))], planned),
+        "nothing corrected": (good, rows([u for u in units if (u["set"], u["run"]) not in dead], spec, ("fail",)), planned),
+    }
+
+
 TESTS = (lambda low, high: high < 0, lambda low, high: low > -MARGIN)  # P1 and P2 of PROTOCOL.md, given an interval
 
 
-def measured(group: list[str]) -> dict[str, list[tuple[float, float, float, bool] | None]]:
+def measured(group: list[str], ways: Callable[[list[str]], dict[str, tuple]] | None = None) -> dict[str, list[tuple[float, float, float, bool] | None]]:
     """Per reading and per test the difference, its interval and whether the test holds. None without a submission."""
     out = {}
-    for words, (good, bad, way) in readings(group).items():
+    for words, (good, bad, way) in (ways or readings)(group).items():
         found = [way(rows) if rows else None for rows in (good, bad)]
         out[words] = [(*x, test(*x[1:])) if x else None for x, test in zip(found, TESTS)]
     return out
@@ -130,4 +150,5 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["first"]:
         keep_first(CONFIG["report"][mine])
     else:
-        print(table(measured(CONFIG["report"][sys.argv[1] if len(sys.argv) > 1 else mine])))
+        group = CONFIG["report"][sys.argv[1] if len(sys.argv) > 1 else mine]
+        print(table(measured(group)), table(measured(group, last_correction)), sep="\n\n")
