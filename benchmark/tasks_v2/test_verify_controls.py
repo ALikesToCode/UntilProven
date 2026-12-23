@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -248,6 +249,29 @@ class VerifyControlsUnitTests(unittest.TestCase):
             self.assertEqual(result["hidden"]["status"], "pass")
             self.assertEqual(result["hidden"]["passed"], 2)
             self.assertTrue(result["contract_ok"])
+
+    def test_passing_subtests_are_accepted_and_failing_ones_are_not(self) -> None:
+        suite = (
+            "import unittest, mod\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_doubles(self):\n"
+            "        for i in (1, 2, 3):\n"
+            "            with self.subTest(i=i):\n"
+            "                self.assertEqual(mod.compute(i), i * 2)\n"
+        )
+        for body, expected in (("x * 2", "pass"), ("4 if x == 2 else 0", "fail")):
+            with self.subTest(body=body), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                (work / "mod.py").write_text(f"def compute(x):\n    return {body}\n", encoding="utf-8")
+                (work / "test_sub.py").write_text(suite, encoding="utf-8")
+                result = vc._run_pytest_isolated(
+                    "PYTHONPATH=. uv run --offline --no-project --isolated --python 3.14 --with pytest pytest -q test_sub.py",
+                    cwd=work,
+                    env=dict(os.environ),
+                    min_expected=1,
+                    strict_no_skips=True,
+                )
+                self.assertEqual(result.status, expected, result.summary)
 
     def test_ensure_local_mirror_without_repo_cache_supports_cloning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

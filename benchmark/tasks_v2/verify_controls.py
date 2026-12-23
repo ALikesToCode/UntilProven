@@ -95,6 +95,8 @@ def _run():
         def pytest_runtest_logreport(self, report):
             if report.when == 'call':
                 if report.passed:
+                    if type(report).__name__ == 'SubtestReport':
+                        return  # pytest 9 reports each passing subtest as well as the test itself
                     if hasattr(report, 'wasxfail'):
                         self.xpassed += 1
                     else:
