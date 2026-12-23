@@ -294,6 +294,11 @@ class AfterTheFreeze(unittest.TestCase):
         self.assertEqual(breakdown.ending(arms(1, True, "submission"), "hunt", True), "both were wrong")
         self.assertEqual(breakdown.ending(arms(1, True, "reviewer"), "hunt", True), "tests missed it")
 
+    def test_the_cost_is_also_given_without_what_agents_read_from_a_cache(self):
+        everything, fresh = breakdown.without_cache(analyze.load("dev-untilproven"))
+        self.assertEqual((round(everything, 3), round(fresh, 2)), (0.047, 0.33))
+        self.assertEqual(everything, analyze.tokens(analyze.load("dev-untilproven"), [analyze.GATE])[analyze.GATE]["share of the work"])
+
     def test_the_end_of_an_axis_is_the_next_ten(self):
         self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])
 

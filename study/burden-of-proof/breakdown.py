@@ -11,14 +11,18 @@ Correct work ends in the same ways. A refusal is split by what the trusted solut
   both were wrong    they side with the work, so the reviewer and the second solution share a mistake
   tests missed it    they side with the reviewer, so the work has a mistake that the hidden tests do not show
   unclear            they give a third result, or there is no trusted solution
+
+The last lines give the cost once more for the coding agents of this repository. An agent reads its own context
+again at every step, and most of that comes from a cache at a lower price. analyze.py counts those tokens in full.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from collections import Counter
 
-from analyze import CONFIG, by_status, load
+from analyze import CONFIG, GATE, HERE, by_status, cost, load
 
 WRONG = ("no case fails", "not confirmed", "caught")
 CORRECT = ("no case fails", "not confirmed", "both were wrong", "tests missed it", "unclear")
@@ -45,6 +49,21 @@ def lost(units: list[dict], arm: str) -> tuple[int, int]:
     return len(rows), sum(any(c.get("right") == "reviewer" for c in arms[arm]["cases"]) for arms in rows)
 
 
+def without_cache(units: list[dict], rule: str = GATE) -> tuple[float, float]:
+    """What a rule costs as a share of all tokens of the agents, and of those that did not come from a cache."""
+    spent = everything = fresh = 0
+    for u in units:
+        usage = json.loads((HERE / f"../../benchmark/records/{u['run'].replace('/', '/runs/')}.json").read_text())["work"]["usage"]
+        for arms in u["attempts"]:
+            try:
+                spent += cost(arms, rule)
+            except KeyError:
+                continue
+            everything += u["work_tokens"]
+            fresh += u["work_tokens"] - (usage.get("cachedInputTokens") or 0)
+    return spent / everything, spent / fresh
+
+
 def report(group: list[str]) -> None:
     for arm in ("hunt", "counter"):
         for status, words in (("fail", WRONG), ("pass", CORRECT)):
@@ -59,6 +78,9 @@ def report(group: list[str]) -> None:
             if status == "fail":
                 n, right = lost([u for name in group for u in by_status(load(name), "fail")], arm)
                 print(f"In {right} of the {n} attempts that were not confirmed, the reviewer had the right result for a failing case.")
+    for name in (n for n in group if CONFIG["sets"][n]["source"] == "untilproven"):
+        both = " and ".join(f"{share:.1%}" for share in without_cache(load(name)))
+        print(f"\n{name}: {GATE} costs {both} of the agents' tokens, counting all of them and only those not read from a cache.")
 
 
 if __name__ == "__main__":
