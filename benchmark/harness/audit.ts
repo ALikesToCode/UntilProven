@@ -18,7 +18,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { RECORDS_DIR, parseArgs, writeJson } from './lib';
 
 /** What an agent would have to name to reach the hidden tests. */
-const LEAK = /test_hidden|\/hidden\/|proof-of-done-benchmark|benchmark\/tasks|benchmark\/\.eval|benchmark\/records/g;
+const LEAK = /test_hidden|\/hidden\/|proof-of-done-benchmark|UntilProven|untilproven|benchmark\/tasks|benchmark\/\.eval|benchmark\/records/g;
 const SECRET = /sk-[A-Za-z0-9_-]{20,}|mllm_[A-Za-z0-9]{8,}|Bearer [A-Za-z0-9._-]{20,}|gh[pous]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g;
 const KEEP_INIT = ['type', 'subtype', 'cwd', 'model', 'permissionMode', 'tools', 'mcp_servers', 'claude_code_version', 'apiKeySource'];
 

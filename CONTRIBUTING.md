@@ -4,7 +4,7 @@
 
 Open an issue and say what you did, what you expected and what happened. For the Jira app, add the version shown in Jira's app list and say whether the site has Rovo.
 
-Report a suspected vulnerability through the [private form](https://github.com/ALikesToCode/proof-of-done-docs/security/advisories/new), not in a public issue.
+Report a suspected vulnerability through the [private form](https://github.com/ALikesToCode/UntilProven/security/advisories/new), not in a public issue.
 
 ## Change the code
 

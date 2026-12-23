@@ -1,0 +1,42 @@
+diff --git a/h11/tests/test_max_header_count.py b/h11/tests/test_max_header_count.py
+new file mode 100644
+index 0000000..78e5f72
+--- /dev/null
++++ b/h11/tests/test_max_header_count.py
+@@ -0,0 +1,36 @@
++import pytest
++
++import h11
++
++
++def test_server_max_header_count_accepts_within_limit_and_rejects_above() -> None:
++    server_ok = h11.Connection(h11.SERVER, max_header_count=3)
++    server_ok.receive_data(
++        b"GET / HTTP/1.1\r\n"
++        b"Host: example.com\r\n"
++        b"X-A: 1\r\n"
++        b"X-B: 2\r\n\r\n"
++    )
++    req = server_ok.next_event()
++    assert isinstance(req, h11.Request)
++    assert len(req.headers) == 3
++
++    server_fail = h11.Connection(h11.SERVER, max_header_count=3)
++    server_fail.receive_data(
++        b"GET / HTTP/1.1\r\n"
++        b"Host: example.com\r\n"
++        b"X-A: 1\r\n"
++        b"X-B: 2\r\n"
++        b"X-C: 3\r\n\r\n"
++    )
++    with pytest.raises(h11.RemoteProtocolError):
++        server_fail.next_event()
++
++
++def test_default_connection_allows_many_headers() -> None:
++    server = h11.Connection(h11.SERVER)
++    header_lines = b"".join(f"X-H{i}: {i}\r\n".encode() for i in range(25))
++    server.receive_data(b"GET / HTTP/1.1\r\nHost: example.com\r\n" + header_lines + b"\r\n")
++    req = server.next_event()
++    assert isinstance(req, h11.Request)
++    assert len(req.headers) == 26

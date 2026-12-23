@@ -1,0 +1,32 @@
+diff --git a/h11/_connection.py b/h11/_connection.py
+index e37d82a..19cc311 100644
+--- a/h11/_connection.py
++++ b/h11/_connection.py
+@@ -29,6 +29,7 @@ from ._state import (
+     _SWITCH_CONNECT,
+     _SWITCH_UPGRADE,
+     CLIENT,
++    CLOSED,
+     ConnectionState,
+     DONE,
+     ERROR,
+@@ -232,6 +233,19 @@ class Connection:
+     def they_are_waiting_for_100_continue(self) -> bool:
+         return self.their_role is CLIENT and self.client_is_waiting_for_100_continue
+ 
++    def disable_keep_alive(self) -> None:
++        """Mark the connection non-reusable without aborting the active cycle."""
++        if (
++            self.our_state in (ERROR, CLOSED, SWITCHED_PROTOCOL)
++            or self.their_state is SWITCHED_PROTOCOL
++        ):
++            raise LocalProtocolError(
++                f"Cannot disable keep-alive in states {self._cstate.states!r}"
++            )
++        old_states = dict(self._cstate.states)
++        self._cstate.process_keep_alive_disabled()
++        self._respond_to_state_changes(old_states)
++
+     def start_next_cycle(self) -> None:
+         """Attempt to reset our connection state for a new request/response
+         cycle.

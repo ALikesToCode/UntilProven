@@ -1,0 +1,105 @@
+diff --git a/tomlkit/api.py b/tomlkit/api.py
+index d17324e..0a22185 100644
+--- a/tomlkit/api.py
++++ b/tomlkit/api.py
+@@ -146,14 +146,95 @@ def integer(raw: str | int) -> Integer:
+     return item(int(raw))
+ 
+ 
+-def float_(raw: str | float) -> Float:
+-    """Create an float item from a number or string."""
+-    return item(float(raw))
++_BOOL_LITERALS: dict[str, bool] = {"true": True, "false": False}
++
++
++def _is_ascii_digit(ch: str) -> bool:
++    return "0" <= ch <= "9"
++
++
++def _scan_digits(text: str, pos: int, *, allow_leading_zero: bool) -> int | None:
++    """Scan a TOML digit sequence (with single underscores between digits)."""
++    n = len(text)
++    if pos >= n or not _is_ascii_digit(text[pos]):
++        return None
++    if not allow_leading_zero and text[pos] == "0":
++        next_pos = pos + 1
++        if next_pos < n and (_is_ascii_digit(text[next_pos]) or text[next_pos] == "_"):
++            return None
++        return next_pos
++
++    i = pos + 1
++    while i < n:
++        ch = text[i]
++        if _is_ascii_digit(ch):
++            i += 1
++        elif ch == "_":
++            if i + 1 >= n or not _is_ascii_digit(text[i + 1]):
++                return None
++            i += 2
++        else:
++            break
++    return i
++
++
++def _is_valid_toml_float(raw: str) -> bool:
++    """Validate a TOML v1.0.0 float literal without regular expressions."""
++    if not raw:
++        return False
++    pos = 1 if raw[0] in "+-" else 0
++    rest = raw[pos:]
++    if rest in ("inf", "nan"):
++        return True
++
++    after_int = _scan_digits(raw, pos, allow_leading_zero=False)
++    if after_int is None or after_int >= len(raw):
++        return False
++
++    cur = after_int
++    saw_frac_or_exp = False
++    if raw[cur] == ".":
++        saw_frac_or_exp = True
++        after_frac = _scan_digits(raw, cur + 1, allow_leading_zero=True)
++        if after_frac is None:
++            return False
++        cur = after_frac
++
++    if cur < len(raw) and raw[cur] in "eE":
++        saw_frac_or_exp = True
++        cur += 1
++        if cur < len(raw) and raw[cur] in "+-":
++            cur += 1
++        after_exp = _scan_digits(raw, cur, allow_leading_zero=True)
++        if after_exp is None:
++            return False
++        cur = after_exp
++
++    return saw_frac_or_exp and cur == len(raw)
++
++
++def float_(raw: str | float | int) -> Float:
++    """Create a float item from a number or TOML v1.0.0 float literal string."""
++    if isinstance(raw, bool):
++        raise TypeError("float_() does not accept bool values")
++    if isinstance(raw, str):
++        if not _is_valid_toml_float(raw):
++            raise ValueError(f"Invalid TOML float literal: {raw!r}")
++        return Float(float(raw), Trivia(), raw)
++    if isinstance(raw, (int, float)):
++        return Float(float(raw), Trivia(), str(float(raw)))
++    raise TypeError(f"Unsupported type for float_(): {type(raw).__name__}")
+ 
+ 
+ def boolean(raw: str | bool) -> Bool:
+-    """Turn `true` or `false` into a boolean item."""
+-    return item(raw == "true" if isinstance(raw, str) else raw)
++    """Turn a bool or exact TOML boolean literal into a Bool item."""
++    if isinstance(raw, bool):
++        return Bool(raw, Trivia())
++    if isinstance(raw, str):
++        if raw in _BOOL_LITERALS:
++            return Bool(_BOOL_LITERALS[raw], Trivia())
++        raise ValueError(f"Invalid TOML boolean literal: {raw!r}")
++    raise TypeError(f"Unsupported type for boolean(): {type(raw).__name__}")
+ 
+ 
+ def string(

@@ -3,7 +3,7 @@
  * and running a task's tests against a solution.
  */
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -125,43 +125,175 @@ export interface TestResult {
   tail: string;
 }
 
-/** Runs `python3 -m unittest <testModule>` in a folder and reads the counts from its output. */
-export async function runUnittest(cwd: string, testModule: string, timeoutMs = 120_000): Promise<TestResult> {
-  const result = await run('python3', ['-B', '-m', 'unittest', testModule, '-v'], {
-    cwd,
-    timeoutMs,
-    env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: cwd, LANG: 'C.UTF-8', PYTHONDONTWRITEBYTECODE: '1' },
-  });
-  const output = result.stderr + result.stdout;
-  const ran = Number(/^Ran (\d+) tests?/m.exec(output)?.[1] ?? 0);
-  const failed = Number(/failures=(\d+)/.exec(output)?.[1] ?? 0);
-  const errors = Number(/errors=(\d+)/.exec(output)?.[1] ?? 0);
-  const failing = [...output.matchAll(/^(?:FAIL|ERROR): (\S+)/gm)].map((match) => match[1] ?? '');
-  const ok = !result.timedOut && result.code === 0 && ran > 0 && failed === 0 && errors === 0 && /^OK/m.test(output);
-  return { ok, ran, failed, errors, timedOut: result.timedOut, exitCode: result.code, failing, tail: output.slice(-1500) };
+export interface IsolatedUnittestResult extends TestResult {
+  reportOk: boolean;
+  expected: number;
+  passed: number;
+  skipped: number;
+  expectedFailures: number;
+  unexpectedSuccesses: number;
+  stdout: string;
+  stderr: string;
+  wallMs: number;
 }
 
-const NOT_SOLUTION = new Set(['TASK.md', 'CONTRACT.md', 'test_visible.py', 'test_hidden.py', 'proof', '__pycache__', '.git']);
+const ISOLATED_UNITTEST_SCRIPT = join(BENCH_DIR, 'harness', 'isolated_unittest.py');
 
 /**
- * Runs one of a task's test files against a solution folder, in a fresh folder that
- * holds the solution's files and the task's own copy of the test file. A test file
- * the agent edited is therefore never the one that runs.
+ * Runs a unittest file against `workDir` using the hardened isolated runner
+ * (`benchmark/harness/isolated_unittest.py`, reusing `benchmark/harbor/grade.py`):
+ * isolated interpreter (`-I -B -S`), runner loaded before workspace code,
+ * AST-parsed expected test count, private tokenized report pipe, and zero skips allowed.
+ */
+export async function runIsolatedUnittest(
+  workDir: string,
+  testFilePath: string,
+  timeoutMs = 120_000,
+): Promise<IsolatedUnittestResult> {
+  const timeoutSec = Math.max(0.1, timeoutMs / 1000);
+  const wrapperTimeoutMs = Math.max(timeoutMs + 15_000, 15_000);
+  const proc = await run(
+    'python3',
+    [
+      '-I',
+      '-B',
+      ISOLATED_UNITTEST_SCRIPT,
+      '--work-dir',
+      resolve(workDir),
+      '--test-file',
+      resolve(testFilePath),
+      '--timeout',
+      String(timeoutSec),
+    ],
+    {
+      timeoutMs: wrapperTimeoutMs,
+      env: {
+        PATH: process.env['PATH'] ?? '/usr/bin:/bin',
+        HOME: workDir,
+        LANG: 'C.UTF-8',
+        PYTHONDONTWRITEBYTECODE: '1',
+      },
+    },
+  );
+  if (proc.timedOut) {
+    const combined = proc.stderr + proc.stdout;
+    return {
+      ok: false,
+      reportOk: false,
+      ran: 0,
+      expected: 0,
+      passed: 0,
+      failed: 0,
+      errors: 0,
+      skipped: 0,
+      expectedFailures: 0,
+      unexpectedSuccesses: 0,
+      timedOut: true,
+      exitCode: null,
+      failing: [],
+      tail: combined.slice(-1500),
+      stdout: proc.stdout,
+      stderr: proc.stderr,
+      wallMs: proc.wallMs,
+    };
+  }
+  try {
+    const parsed = JSON.parse(proc.stdout.trim()) as {
+      ok: boolean;
+      report_ok: boolean;
+      ran: number;
+      expected: number;
+      passed: number;
+      failed: number;
+      errors: number;
+      skipped: number;
+      expected_failures: number;
+      unexpected_successes: number;
+      timed_out: boolean;
+      exit_code: number | null;
+      failing: string[];
+      stdout: string;
+      stderr: string;
+    };
+    const combined = `${parsed.stderr}${parsed.stdout}`;
+    return {
+      ok: Boolean(parsed.ok),
+      reportOk: Boolean(parsed.report_ok),
+      ran: parsed.ran,
+      expected: parsed.expected,
+      passed: parsed.passed,
+      failed: parsed.failed,
+      errors: parsed.errors,
+      skipped: parsed.skipped,
+      expectedFailures: parsed.expected_failures,
+      unexpectedSuccesses: parsed.unexpected_successes,
+      timedOut: Boolean(parsed.timed_out),
+      exitCode: parsed.exit_code,
+      failing: Array.isArray(parsed.failing) ? parsed.failing : [],
+      tail: combined.slice(-1500),
+      stdout: parsed.stdout,
+      stderr: parsed.stderr,
+      wallMs: proc.wallMs,
+    };
+  } catch {
+    const combined = `${proc.stderr}${proc.stdout}`;
+    return {
+      ok: false,
+      reportOk: false,
+      ran: 0,
+      expected: 0,
+      passed: 0,
+      failed: 0,
+      errors: 0,
+      skipped: 0,
+      expectedFailures: 0,
+      unexpectedSuccesses: 0,
+      timedOut: false,
+      exitCode: proc.code,
+      failing: [],
+      tail: combined.slice(-1500),
+      stdout: proc.stdout,
+      stderr: proc.stderr,
+      wallMs: proc.wallMs,
+    };
+  }
+}
+
+/** Runs `<testModule>.py` in `cwd` using the hardened isolated unittest runner. */
+export async function runUnittest(cwd: string, testModule: string, timeoutMs = 120_000): Promise<TestResult> {
+  const testFilePath = testModule.endsWith('.py') ? join(cwd, testModule) : join(cwd, `${testModule}.py`);
+  const res = await runIsolatedUnittest(cwd, testFilePath, timeoutMs);
+  return {
+    ok: res.ok,
+    ran: res.ran,
+    failed: res.failed,
+    errors: res.errors,
+    timedOut: res.timedOut,
+    exitCode: res.exitCode,
+    failing: res.failing,
+    tail: res.tail,
+  };
+}
+
+/**
+ * Runs one of a task's test files against a solution folder using the hardened isolated
+ * runner. The trusted test file is read directly from `task.dir`, so a test file or
+ * shadowing package in the agent workspace is never imported.
  */
 export async function evaluate(task: Task, solutionDir: string, which: 'visible' | 'hidden'): Promise<TestResult> {
-  mkdirSync(EVAL_DIR, { recursive: true });
-  const dir = mkdtempSync(join(EVAL_DIR, `${task.id}-`));
-  try {
-    for (const name of readdirSync(solutionDir)) {
-      if (NOT_SOLUTION.has(name) || name.startsWith('.')) continue;
-      cpSync(join(solutionDir, name), join(dir, name), { recursive: true });
-    }
-    const [source, name] = which === 'hidden' ? [join(task.dir, 'hidden', 'test_hidden.py'), 'test_hidden'] : [join(task.dir, 'starter', 'test_visible.py'), 'test_visible'];
-    cpSync(source, join(dir, `${name}.py`));
-    return await runUnittest(dir, name);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const source =
+    which === 'hidden' ? join(task.dir, 'hidden', 'test_hidden.py') : join(task.dir, 'starter', 'test_visible.py');
+  const res = await runIsolatedUnittest(solutionDir, source);
+  return {
+    ok: res.ok,
+    ran: res.ran,
+    failed: res.failed,
+    errors: res.errors,
+    timedOut: res.timedOut,
+    exitCode: res.exitCode,
+    failing: res.failing,
+    tail: res.tail,
+  };
 }
 
 /** Runs jobs with a fixed number in flight. A job that throws is reported and does not stop the rest. */

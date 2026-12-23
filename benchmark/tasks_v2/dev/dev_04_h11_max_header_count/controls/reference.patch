@@ -1,0 +1,185 @@
+diff --git a/h11/_connection.py b/h11/_connection.py
+index e37d82a..63a7733 100644
+--- a/h11/_connection.py
++++ b/h11/_connection.py
+@@ -1,3 +1,4 @@
++from functools import partial
+ # This contains the main Connection class. Everything in h11 revolves around
+ # this.
+ from typing import (
+@@ -32,8 +33,10 @@ from ._state import (
+     ConnectionState,
+     DONE,
+     ERROR,
++    IDLE,
+     MIGHT_SWITCH_PROTOCOL,
+     SEND_BODY,
++    SEND_RESPONSE,
+     SERVER,
+     SWITCHED_PROTOCOL,
+ )
+@@ -168,8 +171,19 @@ class Connection:
+         self,
+         our_role: Type[Sentinel],
+         max_incomplete_event_size: int = DEFAULT_MAX_INCOMPLETE_EVENT_SIZE,
++        max_header_count: Optional[int] = None,
+     ) -> None:
+         self._max_incomplete_event_size = max_incomplete_event_size
++        if max_header_count is not None:
++            if (
++                isinstance(max_header_count, bool)
++                or not isinstance(max_header_count, int)
++                or max_header_count < 1
++            ):
++                raise ValueError(
++                    f"max_header_count must be a positive int or None, not {max_header_count!r}"
++                )
++        self._max_header_count = max_header_count
+         # State and role tracking
+         if our_role not in (CLIENT, SERVER):
+             raise ValueError(f"expected CLIENT or SERVER, not {our_role!r}")
+@@ -331,11 +345,28 @@ class Connection:
+             framing_type, args = _body_framing(
+                 cast(bytes, self._request_method), cast(Union[Request, Response], event)
+             )
++            if (
++                io_dict is READERS
++                and framing_type == "chunked"
++                and self._max_header_count is not None
++            ):
++                return io_dict[SEND_BODY][framing_type](
++                    *args, max_header_count=self._max_header_count
++                )  # type: ignore[index]
+             return io_dict[SEND_BODY][framing_type](*args)  # type: ignore[index]
+         else:
+             # General case: the io_dict just has the appropriate reader/writer
+             # for this state
+-            return io_dict.get((role, state))  # type: ignore[return-value]
++            io_obj = io_dict.get((role, state))
++            if (
++                io_dict is READERS
++                and io_obj is not None
++                and self._max_header_count is not None
++                and (role, state)
++                in ((CLIENT, IDLE), (SERVER, IDLE), (SERVER, SEND_RESPONSE))
++            ):
++                return partial(io_obj, max_header_count=self._max_header_count)  # type: ignore[arg-type]
++            return io_obj  # type: ignore[return-value]
+ 
+     # This must be called after any action that might have caused
+     # self._cstate.states to change.
+diff --git a/h11/_headers.py b/h11/_headers.py
+index 31da3e2..0dc9469 100644
+--- a/h11/_headers.py
++++ b/h11/_headers.py
+@@ -1,5 +1,5 @@
+ import re
+-from typing import AnyStr, cast, List, overload, Sequence, Tuple, TYPE_CHECKING, Union
++from typing import AnyStr, cast, List, Optional, overload, Sequence, Tuple, TYPE_CHECKING, Union
+ 
+ from ._abnf import field_name, field_value
+ from ._util import bytesify, LocalProtocolError, validate
+@@ -132,6 +132,11 @@ HeaderTypes = Union[
+ ]
+ 
+ 
++def check_header_count(count: int, max_header_count: Optional[int]) -> None:
++    if max_header_count is not None and count > max_header_count:
++        raise LocalProtocolError("Too many headers", error_status_hint=431)
++
++
+ @overload
+ def normalize_and_validate(headers: Headers, _parsed: Literal[True]) -> Headers:
+     ...
+diff --git a/h11/_readers.py b/h11/_readers.py
+index 576804c..ad40bed 100644
+--- a/h11/_readers.py
++++ b/h11/_readers.py
+@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, Iterable, NoReturn, Optional, Tuple, Typ
+ 
+ from ._abnf import chunk_header, header_field, request_line, status_line
+ from ._events import Data, EndOfMessage, InformationalResponse, Request, Response
++from ._headers import check_header_count
+ from ._receivebuffer import ReceiveBuffer
+ from ._state import (
+     CLIENT,
+@@ -63,8 +64,12 @@ def _obsolete_line_fold(lines: Iterable[bytes]) -> Iterable[bytes]:
+ 
+ def _decode_header_lines(
+     lines: Iterable[bytes],
++    max_header_count: Optional[int] = None,
+ ) -> Iterable[Tuple[bytes, bytes]]:
++    count = 0
+     for line in _obsolete_line_fold(lines):
++        count += 1
++        check_header_count(count, max_header_count)
+         matches = validate(header_field_re, line, "illegal header line: {!r}", line)
+         yield (matches["field_name"], matches["field_value"])
+ 
+@@ -72,7 +77,10 @@ def _decode_header_lines(
+ request_line_re = re.compile(request_line.encode("ascii"))
+ 
+ 
+-def maybe_read_from_IDLE_client(buf: ReceiveBuffer) -> Optional[Request]:
++def maybe_read_from_IDLE_client(
++    buf: ReceiveBuffer,
++    max_header_count: Optional[int] = None,
++) -> Optional[Request]:
+     lines = buf.maybe_extract_lines()
+     if lines is None:
+         if buf.is_next_line_obviously_invalid_request_line():
+@@ -84,7 +92,9 @@ def maybe_read_from_IDLE_client(buf: ReceiveBuffer) -> Optional[Request]:
+         request_line_re, lines[0], "illegal request line: {!r}", lines[0]
+     )
+     return Request(
+-        headers=list(_decode_header_lines(lines[1:])), _parsed=True, **matches
++        headers=list(_decode_header_lines(lines[1:], max_header_count=max_header_count)),
++        _parsed=True,
++        **matches,
+     )
+ 
+ 
+@@ -93,6 +103,7 @@ status_line_re = re.compile(status_line.encode("ascii"))
+ 
+ def maybe_read_from_SEND_RESPONSE_server(
+     buf: ReceiveBuffer,
++    max_header_count: Optional[int] = None,
+ ) -> Union[InformationalResponse, Response, None]:
+     lines = buf.maybe_extract_lines()
+     if lines is None:
+@@ -111,7 +122,7 @@ def maybe_read_from_SEND_RESPONSE_server(
+         InformationalResponse if status_code < 200 else Response
+     )
+     return class_(
+-        headers=list(_decode_header_lines(lines[1:])),
++        headers=list(_decode_header_lines(lines[1:], max_header_count=max_header_count)),
+         _parsed=True,
+         status_code=status_code,
+         reason=reason,
+@@ -146,19 +157,24 @@ chunk_header_re = re.compile(chunk_header.encode("ascii"))
+ 
+ 
+ class ChunkedReader:
+-    def __init__(self) -> None:
++    def __init__(self, max_header_count: Optional[int] = None) -> None:
+         self._bytes_in_chunk = 0
+         # After reading a chunk, we have to throw away the trailing \r\n.
+         # This tracks the bytes that we need to match and throw away.
+         self._bytes_to_discard = b""
+         self._reading_trailer = False
++        self._max_header_count = max_header_count
+ 
+     def __call__(self, buf: ReceiveBuffer) -> Union[Data, EndOfMessage, None]:
+         if self._reading_trailer:
+             lines = buf.maybe_extract_lines()
+             if lines is None:
+                 return None
+-            return EndOfMessage(headers=list(_decode_header_lines(lines)))
++            return EndOfMessage(
++                headers=list(
++                    _decode_header_lines(lines, max_header_count=self._max_header_count)
++                )
++            )
+         if self._bytes_to_discard:
+             data = buf.maybe_extract_at_most(len(self._bytes_to_discard))
+             if data is None:

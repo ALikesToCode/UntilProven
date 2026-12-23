@@ -1,0 +1,29 @@
+diff --git a/h11/_connection.py b/h11/_connection.py
+index e37d82a..dab467c 100644
+--- a/h11/_connection.py
++++ b/h11/_connection.py
+@@ -168,8 +168,10 @@ class Connection:
+         self,
+         our_role: Type[Sentinel],
+         max_incomplete_event_size: int = DEFAULT_MAX_INCOMPLETE_EVENT_SIZE,
++        max_header_count: Optional[int] = None,
+     ) -> None:
+         self._max_incomplete_event_size = max_incomplete_event_size
++        self._max_header_count = max_header_count
+         # State and role tracking
+         if our_role not in (CLIENT, SERVER):
+             raise ValueError(f"expected CLIENT or SERVER, not {our_role!r}")
+@@ -479,6 +481,13 @@ class Connection:
+             raise RemoteProtocolError("Can't receive data when peer state is ERROR")
+         try:
+             event = self._extract_next_receive_event()
++            if (
++                self._max_header_count is not None
++                and type(event) in (Request, Response)
++                and len(cast(Union[Request, Response], event).headers)
++                > self._max_header_count
++            ):
++                raise RemoteProtocolError("Too many headers")
+             if event not in [NEED_DATA, PAUSED]:
+                 self._process_event(self.their_role, cast(Event, event))
+             if event is NEED_DATA:

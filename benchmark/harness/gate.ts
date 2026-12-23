@@ -7,20 +7,22 @@
  * The store and the Jira stand-in are the ones the repository's unit tests use.
  */
 import { gateDecision, summarize } from '../../src/core/proof';
-import { DEFAULT_SETTINGS } from '../../src/core/settings';
+import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/core/settings';
 import type { AdfNode } from '../../src/core/adf';
-import type { Verdict } from '../../src/core/types';
+import type { ProjectSettings, Verdict } from '../../src/core/types';
 import { AgentService } from '../../src/services/agent';
 import type { AgentContract, ReviewQueue } from '../../src/services/agent-view';
 import { Caller, ContractService } from '../../src/services/contracts';
 import { GraphService } from '../../src/services/graph';
 import { ProjectService } from '../../src/services/project';
+import { ReceiptResult, ReceiptService } from '../../src/services/receipts';
 import { FakeGraph, FakeJira, MemoryStore, issueInfo } from '../../test/helpers/fakes';
 import { Task, contractFor } from './lib';
 import { WORK_ITEM_KEY } from './prompts';
 
 const NOW = 1_800_000_000_000;
 const ISSUE_ID = '1';
+const PROJECT_ID = '10000';
 /** The coding agent, by its own word. Every agent under test gets the same name, so a reviewer cannot tell them apart. */
 const AGENT: Caller = { accountId: 'owner', via: 'agent', agentName: 'coding-agent' };
 const VERIFIER: Caller = { accountId: 'owner', via: 'verifier' };
@@ -67,10 +69,22 @@ export interface GateAnswer {
   total: number;
 }
 
+export interface GateSessionOptions {
+  /** Optional ProjectSettings overrides (e.g. `pipelineProves`, `pipelineOnly`, `requireIndependent`). */
+  settings?: Partial<ProjectSettings>;
+  /** When set, `recordCiReceipt` rejects any receipt whose `commit` does not match this exact commit. */
+  expectedCommit?: string;
+  /** Marks the visible-test criterion (`c2`) as `requiredKind: 'test_run'` so `ReceiptService` binds CI receipts to it. */
+  bindTestCriterion?: boolean;
+}
+
 export class GateSession {
   private readonly store = new MemoryStore();
   private readonly jira = new FakeJira();
   private readonly agent: AgentService;
+  private readonly receipts: ReceiptService;
+  private readonly expectedCommit: string | null;
+  private pipelineKey: string | null = null;
   private clock = NOW;
   /** Criterion labels (`c1`) to the app's ids. */
   private criteria = new Map<string, string>();
@@ -78,19 +92,24 @@ export class GateSession {
   private labels = new Map<string, string>();
   private ids = new Map<string, string>();
 
-  private constructor(task: Task) {
+  private constructor(task: Task, options?: GateSessionOptions) {
     const now = () => this.clock++;
     this.jira.clock = () => this.clock;
+    this.expectedCommit = options?.expectedCommit?.trim().toLowerCase() ?? null;
     const contracts = new ContractService(this.store, this.jira, now);
+    this.receipts = new ReceiptService(this.store, this.jira, now);
     this.agent = new AgentService(contracts, new ProjectService(this.store, this.jira, now), this.jira, this.store, new GraphService(contracts, new FakeGraph(), 50));
     this.jira.add(
-      issueInfo({ id: ISSUE_ID, key: WORK_ITEM_KEY, projectKey: 'BENCH', summary: `Task ${task.id}`, issueType: 'Task', description: descriptionDoc(task) }),
+      issueInfo({ id: ISSUE_ID, key: WORK_ITEM_KEY, projectId: PROJECT_ID, projectKey: 'BENCH', summary: `Task ${task.id}`, issueType: 'Task', description: descriptionDoc(task) }),
     );
   }
 
   /** Creates the work item and starts its contract from the acceptance criteria in the description. */
-  static async open(task: Task): Promise<GateSession> {
-    const session = new GateSession(task);
+  static async open(task: Task, options?: GateSessionOptions): Promise<GateSession> {
+    const session = new GateSession(task, options);
+    if (options?.settings) {
+      await session.store.saveSettings(PROJECT_ID, normalizeSettings({ ...DEFAULT_SETTINGS, ...options.settings }));
+    }
     const contract = await session.agent.start(WORK_ITEM_KEY, AGENT);
     const expected = contractFor(task);
     if (contract.criteria.length !== expected.length) throw new Error(`The contract has ${contract.criteria.length} criteria, expected ${expected.length}`);
@@ -98,7 +117,33 @@ export class GateSession {
       if (criterion.text !== expected[index]) throw new Error(`Criterion ${index + 1} reads "${criterion.text}"`);
       session.criteria.set(`c${index + 1}`, criterion.id);
     });
+    if (options?.bindTestCriterion) {
+      const testCriterionId = session.criteria.get('c2');
+      const stored = session.store.criteria.find((c) => c.id === testCriterionId);
+      if (stored) stored.requiredKind = 'test_run';
+    }
     return session;
+  }
+
+  /**
+   * Records an authenticated CI receipt through UntilProven's `ReceiptService`.
+   * Rejects stale or mismatched commits when `expectedCommit` is configured.
+   */
+  async recordCiReceipt(payload: Record<string, unknown>, options?: { expectedCommit?: string }): Promise<ReceiptResult> {
+    const expected = (options?.expectedCommit ?? this.expectedCommit)?.trim().toLowerCase() ?? null;
+    const incomingCommit = String(payload['commit'] ?? '').trim().toLowerCase();
+    if (expected && incomingCommit !== expected) {
+      return {
+        outcome: 'invalid',
+        note: `Commit mismatch: expected "${expected}", received "${incomingCommit || '(missing)'}".`,
+        issueKeys: [],
+      };
+    }
+    if (!this.pipelineKey) {
+      this.pipelineKey = await this.receipts.createKey(PROJECT_ID, 'owner');
+    }
+    const body = JSON.stringify({ issue: WORK_ITEM_KEY, ...payload });
+    return this.receipts.accept(this.pipelineKey, body);
   }
 
   /** Sends each piece through `submit-evidence`, in the agent's order. */

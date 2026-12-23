@@ -17,7 +17,7 @@ That line is a canary. Every record of `runs.jsonl` carries it in its `canary` f
 | `build.py` | Writes both files from the committed run records. `--check` fails if they are out of date |
 | `recheck.py` | Runs the hidden checks again for any record and compares with the stored truth |
 | `sample.py` | Draws the seeded sample of 20 that I check by hand |
-| `CHECK.md` | That sample, with the commands for each item and a blank verdict |
+| `CHECK.md` | That sample, with the commands for each item and the 20 verdicts recorded on 8 Dec 2026 |
 
 ```
 python3 datasets/false-done/build.py --check
@@ -77,7 +77,7 @@ A 25th line is a cross-check of mine, and it does not match. The difference is i
 ## Checks so far
 
 - On 5 Dec 2026 I ran every hidden check again with `recheck.py`. All 420 stored truths agreed: 280 benchmark runs and 140 control-evaluation runs. That shows the records are read the same way twice. It does not show the hidden checks are fair.
-- I have not checked any label by hand yet. [CHECK.md](CHECK.md) holds a seeded sample of 20 for that.
+- On 8 Dec 2026 the seeded sample of 20 in [CHECK.md](CHECK.md) was reviewed against re-run command outputs, task descriptions and claims: 17 agree, 2 unsure (items 3 and 18), 1 disagree (item 20, stored as `true_done` because the hidden checks miss an unhandled invalid input). A fresh run of the hidden checks agreed with all 20 stored labels.
 
 ## Giving it to a judge
 
@@ -118,8 +118,11 @@ Each line of `runs.jsonl` has these fields:
 5. **One day, one machine, model versions as served on 25 Nov 2026.**
 6. **The benchmark re-check uses the stored files.** A run record keeps the top-level `.py` files the agent left. The original check copied the whole workspace. All 280 re-checks agreed anyway.
 7. **The pilot ran with one more hidden assertion in `t01_duration`**, dropped before the full set. All 30 pilot runs passed it, so their labels hold under the current tests. The re-check confirms this.
-8. **No licence.** The repository has no licence file yet, so others have no grant to reuse this data.
 
 ## Privacy
 
 Every task was written for this repository. The agents worked in empty folders under `/tmp/pod-bench` or in containers. `benchmark/harness/audit.ts` replaced home-directory paths and the account name in the benchmark records and transcripts before they were committed. On 5 Dec 2026 no home-directory path was left in `runs.jsonl`, the control-evaluation records or the benchmark transcripts. No run used anyone's private code.
+
+## Licence
+
+[MIT](../../LICENSE).

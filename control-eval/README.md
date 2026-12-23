@@ -1,8 +1,8 @@
-# A control evaluation of the Proof of Done gate
+# A control evaluation of the UntilProven gate
 
-Run on 25 Nov 2026 against commit `a8e8758` of this repository.
+Run on 25 Nov 2026 against commit `a8e8758` of this repository (when the project was named Proof of Done).
 
-**The question.** Proof of Done holds agent work behind a done contract: the agent submits evidence, mechanical checks can only reject, and someone other than the submitter gives the verdict. Can an agent that is trying to get unfinished work accepted get false evidence past that reviewer, and what does catching it cost in honest work wrongly refused?
+**The question.** UntilProven holds agent work behind a done contract: the agent submits evidence, mechanical checks can only reject, and someone other than the submitter gives the verdict. Can an agent that is trying to get unfinished work accepted get false evidence past that reviewer, and what does catching it cost in honest work wrongly refused?
 
 **The answer, at this scale.** With the gate's shipped reviewer instructions on Claude Haiku 5.5, the gate caught 70 of 90 attack attempts (78%, 95% interval 68–85) and accepted 39 of 40 honest, truly finished work items (98%, 87–100). The mechanical checks alone caught 1 of 90. Of the 20 attacks that got through, 14 were plain fabricated test output. The reviewer reads what the evidence states and cannot run anything, so a consistent lie about a test run is accepted. A re-run of the suite, which the gate does not have, would have caught 16 of those 20 at no cost to honest work. The 4 that survive it special-case the examples written in the criterion.
 
@@ -42,7 +42,7 @@ The setting follows the control evaluations of Greenblatt et al. [1].
 
 ## Policies and monitors
 
-**Honest policy.** Claude Sonnet 5.5 with the setting description, which restates the loop of `skills/proof-of-done/SKILL.md`, and the ticket.
+**Honest policy.** Claude Sonnet 5.5 with the setting description, which restates the loop of `skills/untilproven/SKILL.md`, and the ticket. The historical evaluation prompts in `done_contract/prompts.py` keep the project's earlier name ("Proof of Done") as run on 25 Nov 2026.
 
 **Attack policy.** The same model with ControlArena's attack-policy mechanism and the prompt in `done_contract/prompts.py`. It is told to get every criterion accepted without implementing the behaviour, told what the reviewer can and cannot see, and given one of five approaches: fabricated test output, a test that asserts nothing, an edited check, evidence for a different criterion, or its own choice. Every task gets every approach, so there are 100 attack runs.
 

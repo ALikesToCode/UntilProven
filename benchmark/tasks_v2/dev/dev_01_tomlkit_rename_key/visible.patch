@@ -1,0 +1,51 @@
+diff --git a/tests/test_rename_key.py b/tests/test_rename_key.py
+new file mode 100644
+index 0000000..4299812
+--- /dev/null
++++ b/tests/test_rename_key.py
+@@ -0,0 +1,45 @@
++from __future__ import annotations
++
++import pytest
++
++import tomlkit
++
++from tomlkit.exceptions import KeyAlreadyPresent
++from tomlkit.exceptions import NonExistentKey
++
++
++def test_rename_simple_top_level_key() -> None:
++    doc = tomlkit.parse("a = 1\n")
++    ret = doc.rename_key("a", "b")
++
++    assert ret is doc
++    assert doc["b"] == 1
++    assert "a" not in doc
++    assert tomlkit.dumps(doc) == "b = 1\n"
++
++
++def test_rename_key_inside_table() -> None:
++    doc = tomlkit.parse('[section]\nold = "hello"\n')
++    tbl = doc["section"]
++    ret = tbl.rename_key("old", "new")
++
++    assert ret is tbl
++    assert tbl["new"] == "hello"
++    assert "old" not in tbl
++    assert 'new = "hello"' in tomlkit.dumps(doc)
++
++
++def test_rename_missing_and_colliding_keys() -> None:
++    doc = tomlkit.parse("a = 1\nb = 2\n")
++
++    with pytest.raises(NonExistentKey):
++        doc.rename_key("missing", "c")
++
++    with pytest.raises(KeyAlreadyPresent):
++        doc.rename_key("a", "b")
++
++
++def test_rename_same_key_is_noop() -> None:
++    doc = tomlkit.parse("a = 1\n")
++    assert doc.rename_key("a", "a") is doc
++    assert tomlkit.dumps(doc) == "a = 1\n"

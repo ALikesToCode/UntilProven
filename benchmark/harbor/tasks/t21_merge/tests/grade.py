@@ -90,6 +90,7 @@ def _run():
     sys.path.append(os.getcwd())
     mod = types.ModuleType('_untilproven_hidden_tests')
     mod.__file__ = '<hidden_tests>'
+    sys.modules[mod.__name__] = mod  # unittest finds setUpModule/tearDownModule through sys.modules
     code = compile(source, '<hidden_tests>', 'exec')
     del source
     exec(code, mod.__dict__)

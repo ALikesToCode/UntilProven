@@ -1,0 +1,32 @@
+diff --git a/tomlkit/api.py b/tomlkit/api.py
+index d17324e..13b7028 100644
+--- a/tomlkit/api.py
++++ b/tomlkit/api.py
+@@ -146,14 +146,24 @@ def integer(raw: str | int) -> Integer:
+     return item(int(raw))
+ 
+ 
+-def float_(raw: str | float) -> Float:
+-    """Create an float item from a number or string."""
++def float_(raw: str | float | int) -> Float:
++    """Create a float item from a number or string."""
++    if isinstance(raw, str):
++        if raw.strip() != raw:
++            raise ValueError(f"Invalid TOML float: {raw!r}")
++        return item(float(raw))
+     return item(float(raw))
+ 
+ 
+ def boolean(raw: str | bool) -> Bool:
+     """Turn `true` or `false` into a boolean item."""
+-    return item(raw == "true" if isinstance(raw, str) else raw)
++    if isinstance(raw, str):
++        if raw == "true":
++            return item(True)
++        if raw == "false":
++            return item(False)
++        raise ValueError(f"Invalid TOML boolean: {raw!r}")
++    return item(bool(raw))
+ 
+ 
+ def string(

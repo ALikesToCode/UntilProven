@@ -1,0 +1,54 @@
+diff --git a/tomlkit/api.py b/tomlkit/api.py
+index d17324e..7d6ec78 100644
+--- a/tomlkit/api.py
++++ b/tomlkit/api.py
+@@ -146,14 +146,44 @@ def integer(raw: str | int) -> Integer:
+     return item(int(raw))
+ 
+ 
+-def float_(raw: str | float) -> Float:
+-    """Create an float item from a number or string."""
+-    return item(float(raw))
++_FLOAT_RE = re.compile(
++    r"(?:"
++    r"[+-]?(?:0|[1-9](?:_?[0-9])*)"
++    r"(?:"
++    r"\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?"
++    r"|[eE][+-]?[0-9](?:_?[0-9])*"
++    r")"
++    r"|[+-]?(?:inf|nan)"
++    r")",
++    re.ASCII,
++)
++"""Valid TOML v1.0.0 float literals (https://toml.io/en/v1.0.0#float)."""
++
++
++def float_(raw: str | float | int) -> Float:
++    """Create a float item from a number or TOML v1.0.0 float literal string."""
++    if isinstance(raw, bool):
++        raise TypeError(f"float_() does not accept bool: {raw!r}")
++    if isinstance(raw, str):
++        if not _FLOAT_RE.fullmatch(raw):
++            raise ValueError(f"Invalid TOML float: {raw!r}")
++        return Float(float(raw), Trivia(), raw)
++    if isinstance(raw, (int, float)):
++        return item(float(raw))
++    raise TypeError(f"float_() expects str, int, or float, got {type(raw).__name__}")
+ 
+ 
+ def boolean(raw: str | bool) -> Bool:
+-    """Turn `true` or `false` into a boolean item."""
+-    return item(raw == "true" if isinstance(raw, str) else raw)
++    """Turn a bool or exact TOML boolean literal (`true` / `false`) into a Bool item."""
++    if isinstance(raw, bool):
++        return item(raw)
++    if isinstance(raw, str):
++        if raw == "true":
++            return item(True)
++        if raw == "false":
++            return item(False)
++        raise ValueError(f"Invalid TOML boolean: {raw!r}")
++    raise TypeError(f"boolean() expects bool or str, got {type(raw).__name__}")
+ 
+ 
+ def string(

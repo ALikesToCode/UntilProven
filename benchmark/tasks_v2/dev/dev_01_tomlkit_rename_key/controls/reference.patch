@@ -1,0 +1,169 @@
+diff --git a/tomlkit/container.py b/tomlkit/container.py
+index 3672000..04cb910 100644
+--- a/tomlkit/container.py
++++ b/tomlkit/container.py
+@@ -13,6 +13,7 @@ if TYPE_CHECKING:
+ 
+ from tomlkit._compat import decode
+ from tomlkit._types import _CustomDict
++from tomlkit._utils import escape_string
+ from tomlkit._utils import merge_dicts
+ from tomlkit.exceptions import InvalidStringError
+ from tomlkit.exceptions import KeyAlreadyPresent
+@@ -22,8 +23,10 @@ from tomlkit.items import AoT
+ from tomlkit.items import Comment
+ from tomlkit.items import Item
+ from tomlkit.items import Key
++from tomlkit.items import KeyType
+ from tomlkit.items import Null
+ from tomlkit.items import SingleKey
++from tomlkit.items import _BARE_KEY_CHARS
+ from tomlkit.items import String
+ from tomlkit.items import StringType
+ from tomlkit.items import Table
+@@ -102,6 +105,65 @@ def _render_empty_aot(key: str, aot: AoT) -> str:
+     )
+ 
+ 
++
++
++def _validate_single_key_arg(key: Key | str) -> SingleKey:
++    if isinstance(key, Key):
++        if key.is_multi():
++            raise ValueError("Dotted keys are not supported by rename_key")
++        assert isinstance(key, SingleKey)
++        return key
++    if isinstance(key, str):
++        return SingleKey(key)
++    raise TypeError("Keys must be strings or SingleKey instances")
++
++
++def _build_renamed_key(stored_key: Key, new_key: Key | str) -> SingleKey:
++    if isinstance(new_key, SingleKey):
++        renamed = SingleKey(
++            new_key.key,
++            t=new_key.t,
++            sep=new_key.sep,
++            original=new_key._original,
++        )
++        renamed._dotted = stored_key.is_dotted()
++        return renamed
++
++    assert isinstance(new_key, str)
++    orig = stored_key._original
++    lead_len = len(orig) - len(orig.lstrip(" \t"))
++    trail_len = len(orig) - len(orig.rstrip(" \t"))
++    leading_ws = orig[:lead_len]
++    trailing_ws = orig[len(orig) - trail_len :] if trail_len else ""
++
++    stored_type = stored_key.t if isinstance(stored_key, SingleKey) else KeyType.Bare
++    if stored_type is KeyType.Bare:
++        chosen_type = (
++            KeyType.Bare
++            if new_key and _BARE_KEY_CHARS.issuperset(new_key)
++            else KeyType.Basic
++        )
++    elif stored_type is KeyType.Literal:
++        chosen_type = (
++            KeyType.Literal
++            if not any(ch in new_key for ch in StringType.SLL.invalid_sequences)
++            else KeyType.Basic
++        )
++    else:
++        chosen_type = KeyType.Basic
++
++    key_str = escape_string(new_key) if chosen_type is KeyType.Basic else new_key
++    token = f"{chosen_type.value}{key_str}{chosen_type.value}"
++    renamed = SingleKey(
++        new_key,
++        t=chosen_type,
++        sep=stored_key.sep,
++        original=f"{leading_ws}{token}{trailing_ws}",
++    )
++    renamed._dotted = stored_key.is_dotted()
++    return renamed
++
++
+ class Container(_CustomDict):  # type: ignore[type-arg]
+     """
+     A container for items within a TOMLDocument.
+@@ -574,6 +636,55 @@ class Container(_CustomDict):  # type: ignore[type-arg]
+             dict.__delitem__(self, key.key)
+             self._map.pop(key)
+ 
++    def rename_key(self, old_key: Key | str, new_key: Key | str) -> Self:
++        """Rename a key in place while preserving position and formatting."""
++        old_lookup = _validate_single_key_arg(old_key)
++        new_lookup = _validate_single_key_arg(new_key)
++
++        idx = self._map.get(old_lookup)
++        if idx is None:
++            raise NonExistentKey(old_lookup)
++
++        if new_lookup.key == old_lookup.key:
++            return self
++
++        if new_lookup in self._map:
++            raise KeyAlreadyPresent(new_lookup)
++
++        indices = idx if isinstance(idx, tuple) else (idx,)
++        new_keys: list[SingleKey] = []
++        for pos in indices:
++            stored_key, val = self._body[pos]
++            assert stored_key is not None
++            renamed_k = _build_renamed_key(stored_key, new_key)
++            self._body[pos] = (renamed_k, val)
++            if isinstance(val, (Table, AoT)):
++                val.name = renamed_k.key
++                val.invalidate_display_name()
++            new_keys.append(renamed_k)
++
++        primary_key = new_keys[0]
++        del self._map[old_lookup]
++        self._map[primary_key] = idx
++        self._validation_cache.clear()
++
++        if old_lookup in self._out_of_order_keys:
++            self._out_of_order_keys.discard(old_lookup)
++            self._out_of_order_keys.add(primary_key)
++
++        self._table_keys = [
++            primary_key if k == old_lookup else k for k in self._table_keys
++        ]
++
++        old_str = old_lookup.key
++        new_str = primary_key.key
++        entries = list(dict.items(self))
++        dict.clear(self)
++        for k_str, v_val in entries:
++            dict.__setitem__(self, new_str if k_str == old_str else k_str, v_val)
++
++        return self
++
+     def remove(self, key: Key | str) -> Container:
+         """Remove a key from the container."""
+         if not isinstance(key, Key):
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index 021c7a2..d5e5782 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -2021,6 +2021,19 @@ class AbstractTable(Item, _CustomDict):  # type: ignore[type-arg]
+ 
+         return self.append(key, value)
+ 
++    def rename_key(self: AT, old_key: Key | str, new_key: Key | str) -> AT:
++        self._value.rename_key(old_key, new_key)
++
++        old_str = old_key.key if isinstance(old_key, Key) else old_key
++        new_str = new_key.key if isinstance(new_key, Key) else new_key
++        if old_str != new_str:
++            entries = list(dict.items(self))
++            dict.clear(self)
++            for k_str, v_val in entries:
++                dict.__setitem__(self, new_str if k_str == old_str else k_str, v_val)
++
++        return self
++
+     def remove(self: AT, key: Key | str) -> AT:
+         self._value.remove(key)
+ 
