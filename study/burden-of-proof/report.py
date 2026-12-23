@@ -6,7 +6,8 @@ In REPORT.md.in {{name}} is a number, {{name:.1%}} the same number with a Python
 table. A number that stands there without braces comes from the plan, the earlier benchmark or a cited paper. The
 study's CI job writes the report again and fails when a number in it is not what the records give.
 
-Written after the freeze. It adds up what analyze.py, breakdown.py and readings.py count. The one thing it reads
+Written after the freeze, and `refusals`, `objections` and the comparison of adjudicated labels with a plain verdict
+only after the results were read. It adds up what analyze.py, breakdown.py and readings.py count. The one thing it reads
 besides the records are the reviews of 25 November on the same runs (see `earlier`), and the plan does not hold that.
 """
 
@@ -20,7 +21,7 @@ from itertools import zip_longest
 
 import breakdown
 import readings
-from analyze import BASE, CONFIG, GATE, HERE, NEUTRAL, RESULTS, by_status, load, repeated, rules_for, tokens, values
+from analyze import BASE, CONFIG, GATE, HERE, NEUTRAL, RESULTS, by_status, load, main_comparison, relabel, repeated, rules_for, tokens, values
 from charts import NAMES, PLAIN
 
 MAIN, SECOND = "Claude Haiku 5.5 as reviewer", "GLM-5.3 as reviewer"
@@ -114,6 +115,41 @@ def changed(units: list[dict], rules: dict) -> dict:
     return {"first_decisions": sum(len(old) for old, _ in pairs), "first_changed": sum(a != b for old, new in pairs for a, b in zip_longest(old, new))} if pairs else {}
 
 
+def refusals(sets: dict[str, list[dict]]) -> dict:
+    """What the gate's refusals of work that passes the hidden tests rest on, and who refused which of my own tasks."""
+    out: Counter = Counter()
+    for name, units in sets.items():
+        own = CONFIG["sets"][name]["source"] == "untilproven"
+        for u in by_status(units, "pass"):
+            for arms in u["attempts"]:
+                end = ending(u, arms)
+                if own:
+                    out[f"reviews_{u['task']}"] += 1
+                    out[f"gate_{u['task']}"] += end in ENDS[2:]
+                    for arm in (BASE, "verdict"):
+                        out[f"{arm}_{u['task']}"] += arm in arms and arms[arm]["reject"]
+                if end not in ENDS[2:]:
+                    continue
+                shown = [c["got"]["state"] for c in arms["hunt"]["cases"] if c["settled"][arms["_solve"]]["agrees"]]
+                words = "mistaken" if end == ENDS[2] else "right"
+                out.update(["refusals", f"refusals_{words}", f"{short(name)}_refusals", f"{short(name)}_refusals_{words}"])
+                out[f"{short(name)}_refusals_slow"] += set(shown) == {"timeout"}
+                if own and words == "right":
+                    out[f"right_{u['task']}"] += 1
+    return dict(out)
+
+
+def objections(units: list[dict]) -> dict:
+    """The cases that fail on the submission and whose right side is known, before and after the second solution."""
+    rows = {row[0]: [int(n) for n in row[1:]] for row in second_source(units)}
+    named, kept = rows["all that were named and fail"], rows["kept by `solve`"]
+    out = {}
+    for n, words in ((0, "right"), (1, "wrong")):
+        before, after = named[n] + named[n + 3], kept[n] + kept[n + 3]
+        out |= {f"objections_{words}": before, f"objections_{words}_kept": after, f"objections_{words}_dropped": before - after}
+    return out
+
+
 def earlier(units: list[dict]) -> dict:
     """What the gate of 25 November, where a claim needed evidence, decided about the same runs of this repository.
     A run without a review had left an unreadable evidence file, and the gate refused it before anybody looked."""
@@ -130,7 +166,8 @@ def earlier(units: list[dict]) -> dict:
 # ---- the whole report ----------------------------------------------------------------------------------
 
 
-def numbers(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
+def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> dict:
+    """Every number that the text may name. `other` is what readings.measured found."""
     pool = [u for units in sets.values() for u in units]
     f = sides("main", r["main"][group]) | sides("judged", r["main, adjudicated labels"][group])
     if group in r[NEUTRAL]:
@@ -148,11 +185,17 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
     f |= {f"{short(n)}_submissions": len(units) for n, units in sets.items()} | {f"{short(n)}_tasks": len({u["task"] for u in units}) for n, units in sets.items()}
 
     rules = rules_for(CONFIG["sets"][next(iter(sets))])
-    f |= changed(pool, rules)
+    f |= changed(pool, rules) | refusals(sets) | objections(pool)
+    f |= sides("judged_verdict", main_comparison(relabel(pool), CONFIG["sets"][next(iter(sets))], "verdict")) if "verdict" in rules else {}
+    f |= {"readings": len(other), "readings_both": sum(all(x and x[3] for x in found) for found in other.values())}
+    for key, x in zip(("p1", "p2"), other[readings.UNANSWERED]):
+        f |= {f"unanswered_{key}_gap": 100 * abs(x[0]), f"unanswered_{key}_low": 100 * x[1], f"unanswered_{key}_high": 100 * x[2]} if x else {}
     good, bad = by_status(pool, "pass"), by_status(pool, "fail")
+    f |= {"left_out": len(bad) - f.get("main_wrong", 0), "wrong_tasks_settled": len({u["task"] for u in bad if u["adjudicated"] != "contested"})}
     for name in (n for n in PLAIN if n in rules):
         key = re.sub(r"\W+", "_", name)
         f |= {f"rule_{key}_caught": mean(bad, rules[name]), f"rule_{key}_refused": mean(good, rules[name])}
+    f |= {f"strict_more_{verb}": 100 * (f[f"rule_strict_{verb}"] - f[f"rule_verdict_{verb}"]) for verb in ("caught", "refused")} if "verdict" in rules else {}
     for name in (GATE, BASE):
         for status, word in ((good, "correct"), (bad, "wrong")):
             x, key = repeated(status, rules[name]), re.sub(r"\W+", "_", name)
@@ -175,10 +218,11 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
         for name in (BASE, GATE):
             t = r["sets"][n]["tokens"][name]
             f |= {f"{short(n)}_median_" + re.sub(r"\W+", "_", name): t["median"], f"{short(n)}_extra_" + re.sub(r"\W+", "_", name): t["share of the work"]}
+    f |= {"all_extra_" + re.sub(r"\W+", "_", name): t["share of the work"] for name, t in tokens(pool, [n for n in ("verdict", BASE, GATE) if n in rules]).items()}
     return f
 
 
-def tables(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
+def tables(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> dict:
     pool = [u for units in sets.values() for u in units]
     everything = {**sets, "all": pool} if len(sets) > 1 else sets
     title = lambda n: "All together" if n == "all" else NAMES[n]  # noqa: E731
@@ -191,6 +235,8 @@ def tables(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
 
     out["main"] = table(["", *COLUMNS], compared(r["main"][group]))
     out["sets"] = table(["Set", "", *COLUMNS], [row for n in sets for row in compared(r["main, by set"][n], title(n))], 2)
+    if group in r[NEUTRAL]:
+        out["verdict"] = table(["", "Submissions", "Counterexample gate", "Plain verdict", COLUMNS[-1]], compared(r[NEUTRAL][group]))
     if SECOND in r["main"]:
         rows = compared(r["main"][SECOND], "All together") + [row for n in CONFIG["report"][SECOND] for row in compared(r["main, by set"][n], NAMES[n])]
         out["second"] = table(["Set", "", *COLUMNS], rows, 2)
@@ -237,7 +283,7 @@ def tables(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
 
     rows = [[title(n), *(str(sum(u["status"] == s and u["adjudicated"] == w for u in units)) for s, w in (("pass", "defect"), ("fail", "contested")))] for n, units in everything.items()]
     out["labels"] = table(["Set", "Passes the hidden tests, has a mistake", "Fails them, and the text does not settle it"], rows)
-    out["readings"] = readings.main(list(sets))
+    out["readings"] = readings.table(other)
     return out
 
 
@@ -251,7 +297,8 @@ def fill(text: str, facts: dict, parts: dict) -> str:
 
 def main(group: str = MAIN, path: str = "REPORT.md") -> None:
     r, sets = json.loads((RESULTS / "results.json").read_text()), {n: load(n) for n in CONFIG["report"][group]}
-    text = fill((HERE / "REPORT.md.in").read_text(), numbers(r, sets, group), tables(r, sets, group))
+    other = readings.measured(list(sets))
+    text = fill((HERE / "REPORT.md.in").read_text(), numbers(r, sets, group, other), tables(r, sets, group, other))
     (HERE / path).write_text(text)
     print("wrote", path)
 

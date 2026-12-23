@@ -466,6 +466,29 @@ class AfterTheFreeze(unittest.TestCase):
         ends = [report.ending({"status": s, "adjudicated": a}, arms) for s, a in (("fail", "specified"), ("pass", "defect"), ("pass", None))]
         self.assertEqual(ends, ["Caught", "Refused, and it has a mistake", "Refused, and it is right"])
 
+    def test_refusals_are_counted_by_task_and_by_what_they_rest_on(self):
+        def unit(adjudicated: str | None, *cases: tuple[bool, str], strict: bool = False) -> dict:
+            named = [{"settled": {"solve": {"agrees": agrees}}, "got": {"state": state}} for agrees, state in cases]
+            arms = {"_solve": "solve", "strict": {"reject": strict}, "verdict": {"reject": False}, "hunt": {"reproduced": len(cases), "cases": named}}
+            return {"task": "t", "status": "pass", "adjudicated": adjudicated, "attempts": [arms]}
+
+        units = [unit(None, (True, "timeout"), (False, "value"), strict=True), unit("defect", (True, "timeout"), (True, "value")), unit(None, (False, "value")), unit(None)]
+        found = report.refusals({"dev-untilproven": units, "dev-lcb": units[:1]})
+        self.assertEqual({k: found[k] for k in ("refusals", "refusals_right", "refusals_mistaken", "untilproven_refusals", "lcb_refusals")},
+                         {"refusals": 3, "refusals_right": 2, "refusals_mistaken": 1, "untilproven_refusals": 2, "lcb_refusals": 1})  # fmt: skip
+        self.assertEqual((found["untilproven_refusals_slow"], found["lcb_refusals_slow"]), (1, 1))  # only slow where every confirmed case is
+        self.assertEqual([found[f"{k}_t"] for k in ("reviews", "gate", "strict", "verdict", "right")], [4, 2, 1, 0, 1])
+
+    def test_what_the_second_solution_drops_is_counted_by_who_was_right(self):
+        def unit(status: str, right: str | None, agrees: bool) -> dict:
+            case = {"settled": {"solve": {"agrees": agrees}}} | ({"right": right} if right else {})
+            return {"status": status, "attempts": [{"_blind": None, "_solve": "solve", "hunt": {"cases": [case]}}]}
+
+        units = [unit("fail", "reviewer", True), unit("pass", "reviewer", False), unit("pass", "submission", True), unit("fail", "neither", False), unit("pass", None, True)]
+        self.assertEqual(report.objections(units), {
+            "objections_right": 2, "objections_right_kept": 1, "objections_right_dropped": 1,
+            "objections_wrong": 2, "objections_wrong_kept": 1, "objections_wrong_dropped": 1})  # fmt: skip
+
     def test_a_long_example_from_a_statement_stays_out_of_a_record(self):
         numbers = [str(n) for n in range(100, 130)]
         statement = "Print the sums.\n" + "\n".join(numbers) + "\nThat is all."
