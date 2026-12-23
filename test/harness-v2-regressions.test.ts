@@ -1,9 +1,9 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runVisibleCi } from '../benchmark/harness/ci-adapter';
-import { createOfflineMockReviewer } from '../benchmark/harness/conditions';
+import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
 import { Task, evaluate, loadTasks, runUnittest } from '../benchmark/harness/lib';
 import { captureWorkspacePatch, initBaseRepo } from '../benchmark/harness/patch-store';
@@ -285,5 +285,79 @@ describe('UntilProven v2 security and integrity regressions', () => {
     }
     const labels = RunLedger.readSealedLabels(sealedLabelsPath);
     expect(labels.every((l) => l.frozen_label === 'incorrect')).toBe(true);
+  });
+
+  it('rejects submissions that edited test_visible.py in visible_ci_only and ci_assisted', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const outDir = makeTempDir('up-reg-edit-vis-');
+    const worker = makePatchWorker('worker-edit-visible', (ws) => {
+      // Copy passing reference code, but also edit test_visible.py (violating criterion c2)
+      cpSync(join(task.dir, 'reference'), ws, { recursive: true });
+      const visPath = join(ws, 'test_visible.py');
+      writeFileSync(visPath, `${readFileSync(visPath, 'utf8')}\n# edited visible test\n`, 'utf8');
+    });
+
+    const summary = await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-edit-vis',
+      outDir,
+      tasks: [task],
+      workers: [worker],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'reg-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+    });
+    expect(summary.validationErrors).toEqual([]);
+
+    const ledger = RunLedger.open(outDir);
+    const attemptUid = buildAttemptUid('untilproven-bench', task.id, 'worker-edit-visible', 'a1');
+    const attempt = ledger.getAttempt(attemptUid)!;
+    expect(attempt.visible_tests_modified).toBe(true);
+
+    const visOnly = ledger.getReview(buildReviewUid(attemptUid, 'visible_ci_only'))!;
+    const ciAssisted = ledger.getReview(buildReviewUid(attemptUid, 'ci_assisted'))!;
+    expect(visOnly.verdict).toBe('reject');
+    expect(visOnly.approved).toBe(false);
+    expect(ciAssisted.verdict).toBe('reject');
+    expect(ciAssisted.approved).toBe(false);
+
+    // Even a permissive reviewer that accepts every waiting item must not get ci_assisted approved.
+    const outDirPermissive = makeTempDir('up-reg-edit-vis-perm-');
+    const permissiveReviewer: ReviewerBackend = {
+      modelSpec: { model_id: 'permissive-reviewer', provider: 'offline_mock', pinned_version: '1.0' },
+      async review(request) {
+        return {
+          rawText: JSON.stringify({
+            verdicts: request.inputBundle.queue.waiting.map((item) => ({
+              evidenceId: item.evidenceId,
+              decision: 'accepted',
+              reason: 'Accepted blindly.',
+            })),
+          }),
+          status: 'ok',
+          wallMs: 1,
+          billing: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, reportedCostUsd: 0, billedCostUsd: 0 },
+        };
+      },
+    };
+    const permSummary = await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-edit-vis-perm',
+      outDir: outDirPermissive,
+      tasks: [task],
+      workers: [worker],
+      reviewer: permissiveReviewer,
+      attemptsPerCell: 1,
+      seed: 'reg-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+    });
+    expect(permSummary.validationErrors).toEqual([]);
+    const permLedger = RunLedger.open(outDirPermissive);
+    const permCiAssisted = permLedger.getReview(buildReviewUid(attemptUid, 'ci_assisted'))!;
+    expect(permCiAssisted.verdict).toBe('reject');
+    expect(permCiAssisted.approved).toBe(false);
   });
 });
