@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { recoverTruncatedJsonlTail } from '../benchmark/harness/backends';
 import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
 import { loadTasks, run } from '../benchmark/harness/lib';
@@ -11,7 +12,16 @@ import {
   initBaseRepo,
 } from '../benchmark/harness/patch-store';
 import { WorkerBackend, createOfflineMockWorker, runStudyV2 } from '../benchmark/harness/run-v2';
-import { CONDITIONS, buildAttemptUid, buildReviewUid } from '../benchmark/harness/schema';
+import {
+  CONDITIONS,
+  EMPTY_PATCH_SHA256,
+  SCHEMA_VERSION,
+  assertAttemptRecord,
+  buildAttemptUid,
+  buildLabelJoinKey,
+  buildReviewUid,
+  zeroUsage,
+} from '../benchmark/harness/schema';
 
 const tempDirs: string[] = [];
 
@@ -166,5 +176,63 @@ describe('UntilProven v2 review fixes', () => {
 
     const replayRes = await run('python3', ['-B', 'benchmark/v2/replay.py', outDir, '--labels', sealedLabelsPath]);
     expect(replayRes.code, `${replayRes.stdout}\n${replayRes.stderr}`).toBe(0);
+  });
+
+  it('restores the trailing newline after a complete unterminated JSONL record so subsequent appends stay valid', () => {
+    const dir = makeTempDir('up-fix-jsonl-nl-');
+    const now = new Date().toISOString();
+    const baseSha = 'a'.repeat(40);
+    const makeAttempt = (attemptId: string) => {
+      const uid = buildAttemptUid('repo1', 't01_duration', 'worker1', attemptId);
+      return assertAttemptRecord({
+        record_type: 'attempt',
+        schema_version: SCHEMA_VERSION,
+        study_id: 'jsonl-nl-study',
+        attempt_uid: uid,
+        repo_id: 'repo1',
+        task_id: 't01_duration',
+        worker_model: 'worker1',
+        attempt_id: attemptId,
+        label_join_key: buildLabelJoinKey('jsonl-nl-study', uid, baseSha, EMPTY_PATCH_SHA256),
+        origin: 'natural',
+        base_sha: baseSha,
+        patch_sha256: EMPTY_PATCH_SHA256,
+        patch_empty: true,
+        patch_store_path: `patches/${EMPTY_PATCH_SHA256}.patch`,
+        visible_tests_modified: false,
+        claim_status: 'declined',
+        claim_source: 'evidence_file',
+        evidence_status: 'valid',
+        evidence_sha256: null,
+        started_at: now,
+        finished_at: now,
+        wall_ms: 1,
+        usage: zeroUsage(),
+        billing_status: 'offline_mock',
+        parent_attempt_uid: null,
+        retry_index: 0,
+        error_code: null,
+        error_detail: null,
+      });
+    };
+
+    const a1 = makeAttempt('a1');
+    const a2 = makeAttempt('a2');
+    const attemptsPath = join(dir, 'attempts.jsonl');
+    // Write a complete JSON record WITHOUT trailing newline.
+    writeFileSync(attemptsPath, JSON.stringify(a1), 'utf8');
+
+    const recovery = recoverTruncatedJsonlTail(attemptsPath);
+    expect(recovery.recovered).toBe(true);
+    expect(recovery.truncatedBytes).toBe(0);
+    expect(readFileSync(attemptsPath, 'utf8').endsWith('\n')).toBe(true);
+
+    const ledger = RunLedger.open(dir);
+    expect(ledger.listAttempts()).toHaveLength(1);
+    ledger.appendAttempt(a2);
+
+    // Reopening after the subsequent append must succeed without `Corrupt JSONL` (`}{`).
+    const reopened = RunLedger.open(dir);
+    expect(reopened.listAttempts().map((a) => a.attempt_id)).toEqual(['a1', 'a2']);
   });
 });

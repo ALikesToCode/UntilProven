@@ -796,7 +796,7 @@ export interface TailRecoveryItem {
  *
  * Guarantees:
  * - Complete `\n`-terminated lines are NEVER modified (mid-file corruption still fails hard on load).
- * - Complete JSON lines missing only a trailing `\n` are left intact.
+ * - Complete JSON lines missing only a trailing `\n` are preserved with their newline restored.
  * - Any trimmed partial fragment is recorded in `forensicLogPath` before atomic rewrite.
  */
 export function recoverTruncatedJsonlTail(filePath: string, forensicLogPath?: string): TailRecoveryItem {
@@ -816,8 +816,9 @@ export function recoverTruncatedJsonlTail(filePath: string, forensicLogPath?: st
 
   try {
     JSON.parse(tail);
-    // Tail is valid JSON (just missing newline); do not discard.
-    return { file: filePath, recovered: false, truncatedBytes: 0, tailPreview: null };
+    // Tail is valid JSON (just missing newline); preserve the record and restore its separator.
+    appendFileSync(filePath, '\n', 'utf8');
+    return { file: filePath, recovered: true, truncatedBytes: 0, tailPreview: null };
   } catch {
     const cleanPrefix = lastNewline >= 0 ? raw.slice(0, lastNewline + 1) : '';
     const truncatedBytes = Buffer.byteLength(tail, 'utf8');
