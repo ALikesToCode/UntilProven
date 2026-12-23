@@ -3,6 +3,7 @@
 The sandbox tests are skipped where bubblewrap or the study's Python is missing."""
 
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -495,6 +496,13 @@ class AfterTheFreeze(unittest.TestCase):
         for side in main.values():
             for rule in ("gate", "base"):
                 self.assertIn(f">{side[rule]['rate']:.1%}<", chart)
+
+    def test_the_front_page_quotes_the_report(self):
+        line = next(x for x in (HERE / "../../README.md").read_text().splitlines() if "[Study of refusals]" in x)
+        quoted = re.findall(r"\d+(?:\.\d+)?%|\b\d{3}\b", line)
+        self.assertEqual(len(quoted), 5)
+        text = (HERE / "REPORT.md").read_text()
+        self.assertEqual([x for x in quoted if x not in text], [])
 
     def test_a_long_example_from_a_statement_stays_out_of_a_record(self):
         numbers = [str(n) for n in range(100, 130)]

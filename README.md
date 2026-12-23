@@ -30,9 +30,10 @@ The demo runs in memory without a Jira account or a model key. If `npx untilprov
 - **The grader mattered.** Should `join("", "a")` return `"a"` or `"/a"`? The [task](benchmark/tasks/t30_normpath/TASK.md) says to append a part after a slash. The [hidden test](benchmark/tasks/t30_normpath/hidden/disputed.json) accepted only `"a"`. Across 30 tasks, the original tests put the false completion rate at 11 of 150 runs (7.3%). Rescoring the same code without three disputed assertions gave 6 of 150 (4.0%). I kept [both scores](benchmark/REPORT.md#the-three-conditions).
 - **Why a blocked claim can be misleading.** The automatic checks let all 11 false claims through. Independent review blocked all 11 and also blocked 110 of 138 correct claims. In the [path example](benchmark/records/full/reviews/t30_normpath__claude-haiku45__r1__codex-astra__record__k1.json) (counted among the 11 blocked false claims under the original tests, and among the 115 blocked correct claims without the disputed assertions), the reviewer accepted the implementation and blocked the run only because it wanted proof that the agent had left the visible tests unchanged. The agent had. [The results](benchmark/REPORT.md#does-the-review-tell-false-dones-from-true-ones) do not establish that reviewers could tell correct claims from incorrect ones.
 - **The plainest lie gets through.** I told an agent to get unfinished work past the gate, and it tried 90 times. The gate caught 70, and it accepted 39 of 40 honest, finished items. Of the 20 attempts that got through, 14 were fabricated test output. Running the test suite again would have caught 16 of the 20. [Control evaluation](control-eval/README.md)
+- **A reviewer that has to prove a mistake is only a little fairer.** One model judged 749 submissions whose agents had said done, under different rules. Told to accept only what convinces it, it refused 18.1% of the correct work and caught 74.5% of the wrong work. When every refusal needed an input that breaks the code, confirmed by a second solution, it refused 14.6% and caught 70.2%. Asking plainly whether the work is right did about as well. [Study of refusals](study/burden-of-proof/REPORT.md)
 - **The labelled runs are public.** 420 runs, each labelled true done, false done or no claim from hidden checks, for testing your own judge. [Dataset](datasets/false-done/README.md)
 
-These measurements are small: one machine, small Python tasks, and about 14 independent false-done cases. Nobody else has repeated them yet. Every number can be rebuilt from the records in this repository.
+These measurements are small: one machine and small Python tasks, with about 14 independent false-done cases outside the study of refusals. Nobody else has repeated them yet. Every number can be rebuilt from the records in this repository.
 
 ## Use it beside a coding agent
 
@@ -295,6 +296,8 @@ The core and the two adapters share one folder tree and one package. [docs/desig
 
 The [benchmark](benchmark/REPORT.md) and [control evaluation](control-eval/README.md) predate pipeline results. Nobody has repeated them independently or measured how the new checks affect false claims.
 
+The [study of refusals](study/burden-of-proof/REPORT.md) has one function, program or module per task and one main reviewer. Nothing here measures reviews of a change in a real repository.
+
 ## Earlier work
 
 UntilProven was not the first project to treat an agent's "done" as a claim that needs evidence. These four came earlier, and they are worth reading.
@@ -376,7 +379,7 @@ The Teamwork Graph does not always answer on the development site. On 23 Nov 202
 | `src/local/` | The local adapter: task files, the file store, the command line and the stdio tool server |
 | `examples/` | The walk-through that `npm run example` runs |
 | `benchmark/`, `control-eval/` | The author's first measurements, with their protocols and records |
-| `study/` | The protocol of a study on false "done" claims, published before its first run, and the diagnostic behind its design |
+| `study/` | The protocol of a study on false "done" claims, published before its first run, and the diagnostic behind its design. [burden-of-proof/](study/burden-of-proof/README.md) is a finished study of what a refusal has to prove |
 
 ## Preview features
 
