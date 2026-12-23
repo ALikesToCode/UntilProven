@@ -108,6 +108,19 @@ describe('untilproven challenge', () => {
     }
   });
 
+  it('says on another system that the sandbox needs Linux', async () => {
+    const here = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...here, value: 'darwin' });
+    try {
+      for (const result of [await challenge('own.sh'), await cli('isolate', '--allow', 'sum.sh', '--', 'true')]) {
+        expect(result.code).toBe(EXIT.error);
+        expect(result.err).toContain('requires Linux');
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', here);
+    }
+  });
+
   it.runIf(sandboxWorks())('confirms a mistake of the committed work and names everything a rejection needs', async () => {
     const result = await challenge('own.sh', ['8', '5'], '--commit', head);
     expect(result.code, result.err || result.out).toBe(EXIT.ok);

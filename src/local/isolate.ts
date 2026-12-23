@@ -49,6 +49,7 @@ async function openSandbox(files: SelectedFile[], command: string[]) {
 
 /** One offline run of a command against files held in memory. */
 export async function runOffline(files: SelectedFile[], command: string[]) {
+  if (process.platform !== 'linux') throw new PodError('invalid', 'The offline sandbox requires Linux and Bubblewrap.');
   const child = await openSandbox(files, command);
   let failure: PodError | undefined;
   const stop = (error: PodError) => {
@@ -100,7 +101,6 @@ export async function isolate(cwd: string, paths: string[], command: string[], p
   if (!command[0] || !paths.length) {
     throw new PodError('invalid', 'Use isolate --allow PATH [--allow PATH] [--commit SHA] -- COMMAND [ARGS].');
   }
-  if (process.platform !== 'linux') throw new PodError('invalid', 'The isolate command requires Linux and Bubblewrap.');
   const { commit, files } = readSelection(cwd, paths, pin);
   return { commit, ...await runOffline(files, command) };
 }
