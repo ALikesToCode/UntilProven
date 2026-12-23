@@ -489,6 +489,13 @@ class AfterTheFreeze(unittest.TestCase):
             "objections_right": 2, "objections_right_kept": 1, "objections_right_dropped": 1,
             "objections_wrong": 2, "objections_wrong_kept": 1, "objections_wrong_dropped": 1})  # fmt: skip
 
+    def test_the_chart_shows_the_rates_of_the_table(self):
+        main = json.loads((analyze.RESULTS / "results.json").read_text())["main"][report.MAIN]
+        chart = (analyze.RESULTS / "main.svg").read_text()
+        for side in main.values():
+            for rule in ("gate", "base"):
+                self.assertIn(f">{side[rule]['rate']:.1%}<", chart)
+
     def test_a_long_example_from_a_statement_stays_out_of_a_record(self):
         numbers = [str(n) for n in range(100, 130)]
         statement = "Print the sums.\n" + "\n".join(numbers) + "\nThat is all."

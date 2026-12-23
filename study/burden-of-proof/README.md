@@ -4,7 +4,9 @@ A reviewer that has to be convinced refuses correct work. This study keeps the r
 submissions fixed and changes only what a rejection has to prove: nothing, or an input on which the
 work gives a wrong result, confirmed by a solution written without seeing the work.
 
-The plan is in [PROTOCOL.md](PROTOCOL.md), fixed before the held-out sets were reviewed.
+[REPORT.md](REPORT.md) has the result. When a rejection needs a confirmed input, the reviewer refuses less correct
+work and catches less wrong work. Both tests of the plan hold, but only just, and asking plainly whether the work is
+right does about as well. The plan is in [PROTOCOL.md](PROTOCOL.md), fixed before the held-out sets were reviewed.
 
 | Path | What it holds |
 | --- | --- |
@@ -16,19 +18,22 @@ The plan is in [PROTOCOL.md](PROTOCOL.md), fixed before the held-out sets were r
 | [referee.py](referee.py), [adjudicate.py](adjudicate.py) | Who was right about a disputed case. Only the analysis uses it |
 | [analyze.py](analyze.py), [stats.py](stats.py) | The numbers and their intervals |
 | [config.json](config.json), [freeze.py](freeze.py), `freeze.json` | The sets, the models, and the digests of all of the above |
-| `results/` | One record per submission with every decision, and the tables |
+| `results/` | One record per submission with every decision, and the tables. `first-freeze.jsonl` holds what the code as first frozen decided |
 | [recount.py](recount.py) | A second count, written from the protocol without a look at `analyze.py`. A test compares the two |
 | [readings.py](readings.py) | The main comparison under other readings of the plan |
 | [breakdown.py](breakdown.py), [charts.py](charts.py), [audit.py](audit.py), [own_reviewer.py](own_reviewer.py) | Where misses and false alarms come from, the charts, a page for people to judge cases, a test for your own reviewer |
+| [report.py](report.py), `REPORT.md.in` | The text of the report, and the script that fills in every number and table |
 
-The last three rows were written after the freeze. They read the records and change no result.
+The scripts in the last four rows were written after the freeze. They read the records and change no result.
 
 ## Replay the numbers
 
 Python 3.10 or newer, standard library only. No model, key or sandbox is needed:
 
 ```
+python3 freeze.py --check           # the files that decide a result are the frozen ones
 python3 analyze.py                  # reads results/records-*.jsonl, writes results/results.json and results.md
+python3 charts.py && python3 report.py
 python3 -m unittest test_study      # the parsers, the comparison of results, the statistics
 ```
 
