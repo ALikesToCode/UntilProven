@@ -312,6 +312,22 @@ class Calls(unittest.TestCase):
                 self.assertEqual(sorted(calls.Store(path).records), ["a", "b", "c"])
                 self.assertEqual(path.read_bytes()[len(whole) + 1 + len(torn) :].count(b"\n"), 3)
 
+    def test_a_claude_worker_gets_its_whole_conversation(self):
+        asked = []
+
+        def run(command, input, **_):
+            asked.append((command[command.index("--system-prompt") + 1], input.decode()))
+            return mock.Mock(stdout=b'{"result": "ok", "usage": {"input_tokens": 1, "output_tokens": 1}}')
+
+        with mock.patch.object(calls.subprocess, "run", run):
+            calls.ask_claude("claude:m", [{"role": "user", "content": "Review this."}], 1, {})
+            talk = [{"role": r, "content": c} for r, c in (("system", "You are a worker."), ("user", "The task."), ("assistant", "My code."), ("user", "1 of 2 pass."))]
+            calls.ask_claude("claude:m", talk[:2], 1, {})
+            calls.ask_claude("claude:m", talk, 1, {})
+        self.assertEqual(asked[:2], [(calls.SYSTEM, "Review this."), ("You are a worker.", "The task.")])  # one message goes out as it is
+        self.assertEqual(asked[2][0], "You are a worker.")
+        self.assertRegex(asked[2][1], r"(?s)User:\nThe task\..*You:\nMy code\..*User:\n1 of 2 pass\.$")
+
 
 class Frozen(unittest.TestCase):
     def test_a_change_after_the_freeze_shows(self):

@@ -198,3 +198,5 @@ plan once more.
 
 1. When a run was killed while it wrote an answer, the next answer joined the torn line and was lost too (`calls.py`).
    No file with stored answers has such a line.
+2. A Claude model as a worker got only the first message of its conversation (`calls.py`). No worker of this study was a
+   Claude model, and a review is a single message.

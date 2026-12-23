@@ -155,18 +155,30 @@ def ask_endpoint(model: str, messages: list[dict], timeout: float, params: dict)
     }
 
 
+def as_prompt(messages: list[dict]) -> tuple[str, str]:
+    """The system prompt and the one text that the command line takes. A single message stays as it is, and a longer
+    conversation keeps its order and its roles."""
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system") or SYSTEM
+    turns = [m for m in messages if m["role"] != "system"]
+    if len(turns) == 1:
+        return system, turns[0]["content"]
+    names = {"user": "User", "assistant": "You"}
+    return system, "This is the conversation so far. Write your next reply.\n\n" + "\n\n".join(f"{names[m['role']]}:\n{m['content']}" for m in turns)
+
+
 def ask_claude(model: str, messages: list[dict], timeout: float, params: dict) -> dict:
     keep = ("HOME", "PATH", "LANG", "USER", "TMPDIR", "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
+    system, prompt = as_prompt(messages)
     command = [
         "claude", "-p", "--model", model.split(":", 1)[1], "--effort", params.get("effort", "medium"),
-        "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--system-prompt", SYSTEM,
+        "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--system-prompt", system,
         "--output-format", "json", "--no-session-persistence",
     ]  # fmt: skip
     folder = tempfile.mkdtemp(prefix="ask-")
     try:
         done = subprocess.run(
             command,
-            input=messages[0]["content"].encode(),
+            input=prompt.encode(),
             capture_output=True,
             timeout=timeout,
             cwd=folder,
