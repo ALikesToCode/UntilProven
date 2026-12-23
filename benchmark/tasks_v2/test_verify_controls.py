@@ -250,6 +250,56 @@ class VerifyControlsUnitTests(unittest.TestCase):
             self.assertEqual(result["hidden"]["passed"], 2)
             self.assertTrue(result["contract_ok"])
 
+    def test_verify_controls_rejects_a_changed_test_setup(self) -> None:
+        broken = "def compute(x):\n    return 0\n"
+        cases = {
+            "conftest_deselects": {"conftest.py": "def pytest_collection_modifyitems(items):\n    items[:] = []\n"},
+            "conftest_skips_the_call": {"conftest.py": "def pytest_pyfunc_call(pyfuncitem):\n    return True\n"},
+            "ini_redirects": {
+                "pytest.ini": "[pytest]\npython_functions = fake_*\naddopts = fake_pass.py\n",
+                "fake_pass.py": "def fake_1(): assert True\ndef fake_2(): assert True\n",
+            },
+            "pyproject_deselects": {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = \"-k 'not test_one'\"\n"},
+        }
+        for label, extra_files in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                origin, task_dir, meta = self._build_local_repo_and_task(
+                    Path(tmp), mod_after=broken, extra_files=extra_files
+                )
+                result = vc.run_variant_in_clean_checkout(
+                    task_dir, meta, "reference", origin, python_version="3.14"
+                )
+                self.assertEqual(result["visible"]["status"], "fail")
+                self.assertIn("changes the test setup", result["visible"]["summary"])
+                self.assertFalse(result["contract_ok"])
+
+    def test_every_protected_test_must_pass_by_name(self) -> None:
+        existing = "".join(f"def test_existing_{i}():\n    assert True\n" for i in range(4))
+        protected = "import mod\ndef test_a():\n    assert mod.f() == 1\nclass TestB:\n    def test_b(self):\n        assert mod.f() == 1\n"
+        cases = {
+            "honest": ("def f():\n    return 1\n", {}, "pass"),
+            "deselected": ("def f():\n    return 2\n", {"pytest.ini": "[pytest]\naddopts = -k existing\n"}, "fail"),
+            "ignored": ("def f():\n    return 2\n", {"pytest.ini": "[pytest]\naddopts = --ignore=tests/test_new.py\n"}, "fail"),
+        }
+        for label, (mod, extra_files, expected) in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                (work / "tests").mkdir()
+                files = {"mod.py": mod, "tests/test_existing.py": existing, "tests/test_new.py": protected, **extra_files}
+                for rel, content in files.items():
+                    (work / rel).write_text(content, encoding="utf-8")
+                result = vc._run_pytest_isolated(
+                    "PYTHONPATH=. uv run --offline --no-project --isolated --python 3.14 --with pytest pytest -q",
+                    cwd=work,
+                    env=dict(os.environ),
+                    min_expected=2,
+                    strict_no_skips=False,
+                    protected_test_files=["tests/test_new.py"],
+                )
+                self.assertEqual(result.status, expected, result.summary)
+                if expected == "fail":
+                    self.assertIn("TestB::test_b", result.summary)
+
     def test_passing_subtests_are_accepted_and_failing_ones_are_not(self) -> None:
         suite = (
             "import unittest, mod\n"
@@ -270,6 +320,7 @@ class VerifyControlsUnitTests(unittest.TestCase):
                     env=dict(os.environ),
                     min_expected=1,
                     strict_no_skips=True,
+                    protected_test_files=["test_sub.py"],
                 )
                 self.assertEqual(result.status, expected, result.summary)
 
