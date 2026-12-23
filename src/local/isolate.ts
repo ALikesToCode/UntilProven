@@ -11,6 +11,9 @@ export interface IsolatedResult {
   stderr: string;
 }
 
+/** The program ran and broke the time or output limit. */
+export class LimitError extends PodError {}
+
 const FIRST_FILE_FD = 4;
 
 function sandboxArgs(files: SelectedFile[], command: string[]): string[] {
@@ -44,15 +47,16 @@ async function openSandbox(files: SelectedFile[], command: string[]) {
   }
 }
 
-async function runOffline(files: SelectedFile[], command: string[]) {
+/** One offline run of a command against files held in memory. */
+export async function runOffline(files: SelectedFile[], command: string[]) {
   const child = await openSandbox(files, command);
-  let failure: string | undefined;
-  const stop = (message: string) => {
-    failure ??= message;
+  let failure: PodError | undefined;
+  const stop = (error: PodError) => {
+    failure ??= error;
     if (child.pid && !child.killed) child.kill('SIGKILL');
   };
-  const limit = 'The isolated command exceeded 60 seconds or 1 MiB of output.';
-  const pipeError = () => stop('Bubblewrap could not transfer the selected files or results.');
+  const limit = new LimitError('invalid', 'The isolated command exceeded 60 seconds or 1 MiB of output.');
+  const pipeError = () => stop(new PodError('invalid', 'Bubblewrap could not transfer the selected files or results.'));
   const timer = setTimeout(() => stop(limit), 60_000);
   let captured = 0;
   const output = (fd: number) => {
@@ -82,7 +86,7 @@ async function runOffline(files: SelectedFile[], command: string[]) {
   } finally {
     clearTimeout(timer);
   }
-  if (failure) throw new PodError('invalid', failure);
+  if (failure) throw failure;
   // Only Bubblewrap's status pipe can tell us that exec succeeded. The program owns stderr.
   const last = status().trim().split('\n').at(-1);
   if (child.exitCode === null || !last || JSON.parse(last)?.['exit-code'] !== child.exitCode) {

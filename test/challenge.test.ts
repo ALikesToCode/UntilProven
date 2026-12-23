@@ -1,0 +1,150 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { judge, Outcome } from '../src/local/challenge';
+import { EXIT, run } from '../src/local/cli';
+import { git } from './helpers/git';
+import { sandboxWorks } from './helpers/sandbox';
+
+const printed = (stdout: string, exitCode = 0): Outcome => ({ exitCode, stdout, stderr: '' });
+
+describe('what an objection has to prove', () => {
+  const command = ['node', 'sum.cjs', '8', '5'];
+
+  it('holds only when the work differs and the separate solution gives the claimed output', () => {
+    expect(judge('13\n', command, printed('85\n'), printed('13\n')).confirmed).toBe(true);
+    expect(judge('13\n', command, printed('13\n'), undefined).confirmed).toBe(false);
+    expect(judge('13\n', command, printed('85\n'), printed('85\n')).confirmed).toBe(false);
+    expect(judge('13\n', command, printed('85\n'), printed('14\n')).confirmed).toBe(false);
+  });
+
+  it('counts a run without a result against the work, and never for the reviewer', () => {
+    expect(judge('13', command, null, printed('13')).confirmed).toBe(true);
+    expect(judge('13', command, printed('13', 1), printed('13')).confirmed).toBe(true);
+    expect(judge('13', command, printed('85'), null).confirmed).toBe(false);
+    expect(judge('13', command, printed('85'), printed('13', 1)).confirmed).toBe(false);
+    expect(judge('13', command, null, null).confirmed).toBe(false);
+  });
+
+  it('ignores blanks at the end of a line or of the output, and nothing else', () => {
+    expect(judge('a\nb', command, printed('a  \nb\n\n'), undefined).reason).toContain('shows no mistake');
+    for (const other of ['a\n b', 'a b', 'A\nb', 'a\n\nb']) {
+      expect(judge('a\nb', command, printed(other), printed('a\nb\n')).confirmed, other).toBe(true);
+    }
+  });
+
+  it('quotes and cuts what a program printed, so the reason fits a rejection', () => {
+    const long = '\u0001'.repeat(5000);
+    const { reason } = judge(long, ['sh', '-c', long], printed(long + 'work'), printed(long));
+    expect(reason.length).toBeLessThan(2000);
+    expect(reason).not.toMatch(/[\u0000-\u001f]/);
+  });
+});
+
+describe('untilproven challenge', () => {
+  let cwd: string;
+  let head: string;
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'untilproven-challenge-'));
+    git(cwd, 'init', '--quiet');
+    // A task: print the sum of both numbers. The work joins them instead.
+    writeFileSync(join(cwd, 'sum.sh'), 'echo "$1$2"\n');
+    writeFileSync(join(cwd, 'notes.txt'), 'one\n');
+    git(cwd, 'add', '.');
+    git(cwd, 'commit', '--quiet', '-m', 'Add the two numbers');
+    head = git(cwd, 'rev-parse', 'HEAD');
+    writeFileSync(join(cwd, 'own.sh'), 'echo "$(($1 + $2))"\n');
+    writeFileSync(join(cwd, 'same-mistake.sh'), 'echo "$1$2"\n');
+    writeFileSync(join(cwd, 'broken.sh'), 'exit 3\n');
+    writeFileSync(join(cwd, 'expected.txt'), '13\n');
+    // The working tree is repaired, the commit isn't. Only the commit counts.
+    writeFileSync(join(cwd, 'sum.sh'), 'echo "$(($1 + $2))"\n');
+  });
+
+  afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+
+  async function cli(...args: string[]) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await run(args, { cwd, interactive: false, env: { HOME: cwd }, out: (line) => out.push(line), err: (line) => err.push(line) });
+    return { code, out: out.join('\n'), err: err.join('\n') };
+  }
+
+  const challenge = (solution: string, numbers = ['8', '5'], ...more: string[]) =>
+    cli('challenge', '--allow', 'sum.sh', '--expect', 'expected.txt', '--solution', `sum.sh=${solution}`, ...more, '--', 'sh', 'sum.sh', ...numbers);
+
+  it('needs a selection, an expected output, a solution and a command', async () => {
+    const [allow, wanted, solution, tail] = [['--allow', 'sum.sh'], ['--expect', 'expected.txt'], ['--solution', 'sum.sh=own.sh'], ['--', 'true']];
+    for (const args of [
+      [...wanted, ...solution, ...tail], [...allow, ...solution, ...tail], [...allow, ...wanted, ...tail], [...allow, ...wanted, ...solution],
+      [...allow, ...wanted, ...wanted, ...solution, ...tail], [...allow, ...wanted, ...solution, '--reason', 'unused', ...tail],
+    ]) {
+      const result = await cli('challenge', ...args);
+      expect(result.code, args.join(' ')).toBe(EXIT.error);
+      expect(result.err).toContain('challenge');
+      expect(result.out).toBe('');
+    }
+    for (const option of ['--expect', '--solution']) {
+      const result = await cli('isolate', '--allow', 'sum.sh', option, 'x', '--', 'true');
+      expect(result.code, option).toBe(EXIT.error);
+    }
+    expect((await cli('verify', 'POD-1', 'criterion', '--expect', 'x', '--', 'true')).code).toBe(EXIT.error);
+  });
+
+  it('refuses a missing file, a stale commit and a solution for a file outside the selection', async () => {
+    for (const args of [
+      ['--allow', 'sum.sh', '--expect', 'absent', '--solution', 'sum.sh=own.sh'],
+      ['--allow', 'sum.sh', '--expect', 'expected.txt', '--solution', 'sum.sh=absent'],
+      ['--allow', 'sum.sh', '--expect', 'expected.txt', '--solution', 'sum.sh='],
+      ['--allow', 'sum.sh', '--expect', 'expected.txt', '--solution', 'own.sh'],
+      ['--allow', 'sum.sh', '--expect', 'expected.txt', '--solution', 'notes.txt=own.sh'],
+      ['--allow', 'sum.sh', '--commit', '0'.repeat(40), '--expect', 'expected.txt', '--solution', 'sum.sh=own.sh'],
+    ]) {
+      const result = await cli('challenge', ...args, '--', 'sh', 'sum.sh', '8', '5');
+      expect(result.code, args.join(' ')).toBe(EXIT.error);
+      expect(result.out).toBe('');
+    }
+  });
+
+  it.runIf(sandboxWorks())('confirms a mistake of the committed work and names everything a rejection needs', async () => {
+    const result = await challenge('own.sh', ['8', '5'], '--commit', head);
+    expect(result.code, result.err || result.out).toBe(EXIT.ok);
+    const { reason, ...rest } = JSON.parse(result.out);
+    expect(rest).toEqual({
+      commit: head, confirmed: true, expected: '13\n',
+      work: { exitCode: 0, stdout: '85\n', stderr: '' }, solution: { exitCode: 0, stdout: '13\n', stderr: '' },
+    });
+    for (const part of ['sh sum.sh 8 5', '"13"', '"85"', head.slice(0, 12), 'sha256']) expect(reason).toContain(part);
+  });
+
+  it.runIf(sandboxWorks())('drops the objection when the work is right or the solution does not back it', async () => {
+    writeFileSync(join(cwd, 'expected.txt'), '85\n');
+    const right = await challenge('own.sh');
+    expect(right.code).toBe(EXIT.notProven);
+    expect(JSON.parse(right.out)).toMatchObject({ confirmed: false, work: { stdout: '85\n' } });
+    expect(JSON.parse(right.out)).not.toHaveProperty('solution');
+    writeFileSync(join(cwd, 'expected.txt'), '13\n');
+    for (const solution of ['same-mistake.sh', 'broken.sh']) {
+      const result = await challenge(solution);
+      expect(result.code, solution).toBe(EXIT.notProven);
+      expect(JSON.parse(result.out).reason).toContain("doesn't confirm");
+    }
+  });
+
+  it.runIf(sandboxWorks())('takes work that floods its output as a wrong result', async () => {
+    writeFileSync(join(cwd, 'sum.sh'), 'head -c 1048577 /dev/zero\n');
+    git(cwd, 'commit', '--quiet', '-am', 'Print too much');
+    const result = await challenge('own.sh');
+    expect(result.code, result.err || result.out).toBe(EXIT.ok);
+    expect(JSON.parse(result.out)).toMatchObject({ confirmed: true, work: null, solution: { stdout: '13\n' } });
+  });
+
+  it.runIf(process.platform === 'linux' && !sandboxWorks())('says so when the sandbox cannot start', async () => {
+    const result = await challenge('own.sh');
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toMatch(/Bubblewrap|namespace/i);
+    expect(result.out).toBe('');
+  });
+});
