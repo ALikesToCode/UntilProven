@@ -1,7 +1,8 @@
 # What does a rejection have to prove?
 
 The plan, the rules and the two tests were fixed in [PROTOCOL.md](PROTOCOL.md) before any of this work was
-reviewed. The reviews ran on 23 and 24 December 2026.
+reviewed. The reviews ran on 23 and 24 December 2026. One [correction](#a-correction-after-the-results) came after the
+results were known.
 
 ## Summary
 
@@ -78,6 +79,10 @@ gave no usable reply to 36 of its 146 LiveCodeBench problems, most likely becaus
 Correct work passes all hidden tests of its task. Wrong work gives a wrong result or an error on at least one of
 them. Work that is only too slow is counted apart, because a counterexample cannot show slowness.
 
+4 of the wrong programs work on no input at all, and all of them come from Mistral Small 3.2. In 3 it put its line
+`STATUS: DONE` into the code, and 1 has another function name than the task asks for. Each time it had been told that
+the code does not work, and it still ended with DONE.
+
 ## Main result
 
 ![Two rules compared on all sets](results/main.svg)
@@ -97,8 +102,8 @@ Counted that way it catches 5.8 points less than the sceptical reviewer, the int
 second test fails.
 
 All 11,235 first reviews came back. The gate passed 2,200 failing cases on to the second solution, at most three
-per review, and for 34 of them none ever came. The plan allows seven tries for a call. Every step ran four times in
-the end, so a call got up to 28. Three solutions came only after the seventh try. Without them both differences change
+per review, and for 34 of them none ever came. The plan allows seven tries for a call. Every step ran at least four times
+in the end, so a call got up to 28. Three solutions came only after the seventh try. Without them both differences change
 by less than 0.1 points ([PROTOCOL.md](PROTOCOL.md#changes-after-the-freeze)).
 
 Every submission was reviewed three times, and its value is the mean of its three decisions. The intervals come
@@ -343,10 +348,27 @@ results were known, because it shows what a gate in daily use would do.
 
 The row "the code as first frozen" needs a word. Before any rate of a held-out set was read, a code review found seven
 places where the code did something else than the plan. [PROTOCOL.md](PROTOCOL.md#changes-after-the-freeze) lists them.
-They were corrected, and every case was decided again. That changed 15 of 4,302 decisions in the main comparison. In
+They were corrected, and every case was decided again. That changed 15 of the 4,302 decisions that the main comparison had then. In
 13 of them the first code took a solution that never came for one that disagrees, just as the last row does. The other
 2 changed because their solution came only after the first count. The row gives the result without any of these changes,
 and there the second test fails.
+
+### A correction after the results
+
+One more mistake came to light when the results were known. An automated review of the pull request found what the earlier
+reviews and I had missed. The 4 programs that work on no input were labelled "only too slow" and left out, and a named case
+could not count against them, because the code took it for a broken case. By the plan they are wrong work, and only a case
+whose own code is broken does not count. Both are corrected now:
+
+| Reading | Correct work refused, difference | P1 | Wrong work caught, difference | P2 |
+| --- | ---: | --- | ---: | --- |
+| labels and rule corrected, the main result | -3.5 (-7.5 to -0.1) | holds | -4.2 (-7.8 to -0.8) | holds |
+| only the labels corrected | -3.5 (-7.5 to -0.1) | holds | -5.8 (-9.9 to -2.1) | holds |
+| nothing corrected | -3.5 (-7.5 to -0.1) | holds | -4.2 (-8.0 to -0.9) | holds |
+
+Without the corrected rule the gate could never refuse a program that does not even load. Its loss would be 5.8
+points, and the interval would end at -9.9, close to the limit of 10. So the correction of the rule helps the gate by 1.6
+points, and I knew the results when I made it. The first test does not change, because it only looks at correct work.
 
 ## The targets
 

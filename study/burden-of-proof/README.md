@@ -20,7 +20,7 @@ right does about as well. The plan is in [PROTOCOL.md](PROTOCOL.md), fixed befor
 | [config.json](config.json), [freeze.py](freeze.py), `freeze.json` | The sets, the models, and the digests of all of the above |
 | `results/` | One record per submission with every decision, and the tables. `first-freeze.jsonl` holds what the code as first frozen decided |
 | [recount.py](recount.py) | A second count, written from the protocol without a look at `analyze.py`. A test compares the two |
-| [readings.py](readings.py) | The main comparison under other readings of the plan |
+| [readings.py](readings.py) | The main comparison under other readings of the plan, and without the correction made after the results |
 | [breakdown.py](breakdown.py), [charts.py](charts.py), [audit.py](audit.py), [own_reviewer.py](own_reviewer.py) | Where misses and false alarms come from, the charts, a page for people to judge cases, a test for your own reviewer |
 | [report.py](report.py), `REPORT.md.in` | The text of the report, and the script that fills in every number and table |
 

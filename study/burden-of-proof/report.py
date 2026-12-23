@@ -6,8 +6,8 @@ In REPORT.md.in {{name}} is a number, {{name:.1%}} the same number with a Python
 table. A number that stands there without braces comes from the plan, the earlier benchmark or a cited paper. The
 study's CI job writes the report again and fails when a number in it is not what the records give.
 
-Written after the freeze, and `refusals`, `objections` and the comparison of adjudicated labels with a plain verdict
-only after the results were read. It adds up what analyze.py, breakdown.py and readings.py count. The one thing it reads
+Written after the freeze, and `refusals`, `objections`, `correction` and the comparison of adjudicated labels with a plain
+verdict only after the results were read. It adds up what analyze.py, breakdown.py and readings.py count. The one thing it reads
 besides the records are the reviews of 25 November on the same runs (see `earlier`), and the plan does not hold that.
 """
 
@@ -166,6 +166,17 @@ def objections(units: list[dict]) -> dict:
     return out | {"objections_unanswered": sum(arms["_solve"] not in c["settled"] and "right" not in c for c, arms in first)}
 
 
+def correction(units: list[dict], fixed: dict) -> dict:
+    """The programs that do not load, by the reason, and the second test with and without the correction that they led to.
+    `fixed` is what readings.measured found for readings.last_correction."""
+    dead = [u for u in units if readings.does_not_load(u)]
+    own_line = sum(any(c["got"]["repr"] == "NameError: name 'DONE' is not defined" for arms in u["attempts"] for a in arms.values() if isinstance(a, dict) for c in a.get("cases", [])) for u in dead)
+    out = {"dead": len(dead), "dead_own_line": own_line, "dead_other_name": len(dead) - own_line}
+    for key, (_, x) in zip(("corrected", "labels_only", "uncorrected"), fixed.values()):
+        out |= {f"{key}_p2_gap": 100 * abs(x[0]), f"{key}_p2_low": 100 * x[1]} if x else {}
+    return out | ({"labels_cost": out["labels_only_p2_gap"] - out["uncorrected_p2_gap"], "rule_gives": out["labels_only_p2_gap"] - out["corrected_p2_gap"]} if "corrected_p2_gap" in out else {})
+
+
 def earlier(units: list[dict]) -> dict:
     """What the gate of 25 November, where a claim needed evidence, decided about the same runs of this repository.
     A run without a review had left an unreadable evidence file, and the gate refused it before anybody looked."""
@@ -182,8 +193,8 @@ def earlier(units: list[dict]) -> dict:
 # ---- the whole report ----------------------------------------------------------------------------------
 
 
-def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> dict:
-    """Every number that the text may name. `other` is what readings.measured found."""
+def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict, fixed: dict) -> dict:
+    """Every number that the text may name. `other` and `fixed` are what readings.measured found."""
     pool = [u for units in sets.values() for u in units]
     f = sides("main", r["main"][group]) | sides("judged", r["main, adjudicated labels"][group])
     if group in r[NEUTRAL]:
@@ -201,7 +212,7 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> di
     f |= {f"{short(n)}_submissions": len(units) for n, units in sets.items()} | {f"{short(n)}_tasks": len({u["task"] for u in units}) for n, units in sets.items()}
 
     rules = rules_for(CONFIG["sets"][next(iter(sets))])
-    f |= changed(pool, rules) | refusals(sets) | objections(pool)
+    f |= changed(pool, rules) | refusals(sets) | objections(pool) | correction(pool, fixed)
     f |= sides("judged_verdict", main_comparison(relabel(pool), CONFIG["sets"][next(iter(sets))], "verdict")) if "verdict" in rules else {}
     f |= {"readings": len(other), "readings_both": sum(all(x and x[3] for x in found) for found in other.values())}
     for key, x in zip(("p1", "p2"), other[readings.UNANSWERED]):
@@ -240,7 +251,7 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> di
     return f
 
 
-def tables(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> dict:
+def tables(r: dict, sets: dict[str, list[dict]], group: str, other: dict, fixed: dict) -> dict:
     pool = [u for units in sets.values() for u in units]
     everything = {**sets, "all": pool} if len(sets) > 1 else sets
     title = lambda n: "All together" if n == "all" else NAMES[n]  # noqa: E731
@@ -304,7 +315,7 @@ def tables(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> dic
         if n != "all" and CONFIG["sets"][n]["source"] == "lcb":
             row[2] = "not checked"
     out["labels"] = table(["Set", "Passes the hidden tests, has a mistake", "Fails them, and the text does not settle it"], rows)
-    out["readings"] = readings.table(other)
+    out["readings"], out["correction"] = readings.table(other), readings.table(fixed)
     return out
 
 
@@ -318,8 +329,8 @@ def fill(text: str, facts: dict, parts: dict) -> str:
 
 def main(group: str = MAIN, path: str = "REPORT.md") -> None:
     r, sets = json.loads((RESULTS / "results.json").read_text()), {n: load(n) for n in CONFIG["report"][group]}
-    other = readings.measured(list(sets))
-    text = fill((HERE / "REPORT.md.in").read_text(), numbers(r, sets, group, other), tables(r, sets, group, other))
+    found = readings.measured(list(sets)), readings.measured(list(sets), readings.last_correction)
+    text = fill((HERE / "REPORT.md.in").read_text(), numbers(r, sets, group, *found), tables(r, sets, group, *found))
     (HERE / path).write_text(text)
     print("wrote", path)
 
