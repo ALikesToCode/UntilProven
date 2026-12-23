@@ -52,6 +52,13 @@ def decided(names: list[str], decisions: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
+def shown(r: dict, chosen: int) -> str:
+    """A rate, a dash when no submission has an answer, and the number of submissions when some of them have none."""
+    if not r["n"]:
+        return "-"
+    return f"{r['rate']:.1%}" + (f" of {r['n']}" if r["n"] < chosen else "")
+
+
 def score(names: list[str], decisions: list[dict]) -> str:
     sets = decided(names, decisions)
     rules = {"yours": lambda arms: arms["yours"]["reject"], **{r: rules_for(CONFIG["sets"][names[0]])[r] for r in (BASE, GATE)}}
@@ -64,7 +71,7 @@ def score(names: list[str], decisions: list[dict]) -> str:
         for n, units in sets.items():
             chosen = by_status(units, status)
             if chosen:
-                lines.append(f"{n:24s}{len(chosen):6d}" + "".join(f"{rate(chosen, rule, None)['rate']:22.1%}" for rule in rules.values()))
+                lines.append(f"{n:24s}{len(chosen):6d}" + "".join(f"{shown(rate(chosen, rule, None), len(chosen)):>22s}" for rule in rules.values()))
         for r in (BASE, GATE):
             d = difference(by_status(next(reversed(sets.values()), []), status), rules["yours"], rules[r], None)
             if d["n"]:

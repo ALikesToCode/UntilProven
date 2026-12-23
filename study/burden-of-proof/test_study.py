@@ -398,6 +398,12 @@ class AfterTheFreeze(unittest.TestCase):
         self.assertEqual(analyze.rate(both, lambda arms: arms["yours"]["reject"], None)["rate"], 0.5)
         self.assertEqual(analyze.rate(both, analyze.rules_for(analyze.CONFIG["sets"]["dev-lcb"])["strict"], None)["n"], 16)
 
+    def test_a_gate_without_an_answer_is_scored_with_a_dash(self):
+        runs = [u["run"] for u in analyze.load("lcb") if u["task"] in ("lcb-abc398_g", "lcb-abc400_g") and u["status"] == "fail"]
+        alone = own_reviewer.score(["lcb"], [{"run": "lcb-abc398_g__mistral-small-3.2-24b-instruct__r0", "reject": True}])
+        self.assertRegex(alone, r"lcb +1 +100\.0% +100\.0% +-\n")
+        self.assertRegex(own_reviewer.score(["lcb"], [{"run": r, "reject": True} for r in runs]), rf"lcb +{len(runs)} .*% of \d\n")
+
     def test_a_second_count_from_the_protocol_alone_finds_the_same_numbers(self):
         """recount.py was written without a look at analyze.py. Its draws differ, so intervals agree only closely."""
         published = json.loads((analyze.RESULTS / "results.json").read_text())
