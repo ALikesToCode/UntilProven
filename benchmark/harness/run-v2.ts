@@ -304,7 +304,7 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
       created_at: existingManifest?.created_at ?? now,
       frozen_at: existingManifest?.frozen_at ?? now,
       protocol_sha256: hashFileOr(join(REPO_DIR, 'benchmark', 'v2', 'SCHEMA.md'), 'protocol-v2'),
-      scorer_sha256: hashFileOr(join(REPO_DIR, 'benchmark', 'v2', 'schema.json'), 'scorer-v2'),
+      scorer_sha256: hashFileOr(join(REPO_DIR, 'benchmark', 'v2', 'reference_scorer.py'), 'scorer-v2'),
       prompt_hashes: { worker: sha256Hex(config.tasks.map(agentPrompt).join('\n')), reviewer_evidence_only: revHash, reviewer_ci_assisted: revHash },
       tasks: manifestTasks,
       worker_models: config.workers.map((w) => w.modelSpec),

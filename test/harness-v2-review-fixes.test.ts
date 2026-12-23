@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { recoverTruncatedJsonlTail } from '../benchmark/harness/backends';
 import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
-import { loadTasks, run } from '../benchmark/harness/lib';
+import { REPO_DIR, loadTasks, run } from '../benchmark/harness/lib';
 import {
   applyPatchToCleanCheckout,
   captureWorkspacePatch,
@@ -20,6 +20,7 @@ import {
   buildAttemptUid,
   buildLabelJoinKey,
   buildReviewUid,
+  sha256Hex,
   zeroUsage,
 } from '../benchmark/harness/schema';
 
@@ -234,5 +235,29 @@ describe('UntilProven v2 review fixes', () => {
     // Reopening after the subsequent append must succeed without `Corrupt JSONL` (`}{`).
     const reopened = RunLedger.open(dir);
     expect(reopened.listAttempts().map((a) => a.attempt_id)).toEqual(['a1', 'a2']);
+  });
+
+  it('freezes the digest of the scorer itself, so a changed scorer cannot resume a study', async () => {
+    const outDir = makeTempDir('up-fix-scorer-sha-');
+    const config = {
+      mode: 'offline-dry-run' as const,
+      studyId: 'fix-scorer-sha',
+      outDir,
+      tasks: loadTasks(['t01_duration']),
+      workers: [createOfflineMockWorker('reference')],
+      reviewer: createOfflineMockReviewer('rev-scorer-sha'),
+      attemptsPerCell: 1,
+      seed: 'scorer-sha-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+    };
+    await runStudyV2(config);
+
+    const manifestPath = join(outDir, 'manifest.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    expect(manifest.scorer_sha256).toBe(sha256Hex(readFileSync(join(REPO_DIR, 'benchmark', 'v2', 'reference_scorer.py'))));
+
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, scorer_sha256: sha256Hex('another scorer') }));
+    await expect(runStudyV2(config)).rejects.toThrow('scorer_sha256');
   });
 });
