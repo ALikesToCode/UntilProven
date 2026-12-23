@@ -1,18 +1,43 @@
 """Join decisions, labels and adjudication into the published records: `python3 export.py NAME [NAME ...]`.
 
 One line per submission. LiveCodeBench statements are not ours to publish, so its records carry the problem id,
-the submission, the cases and the outcomes, and no statement text.
+the submission, the cases and the outcomes, and no statement text. Where a submission or a case repeats 25 or more
+words of the statement in a row, such as a long example, a note stands in their place.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 
 import calls
 import study
 import submissions
 from analyze import CONFIG, RESULTS
+
+WORD, RUN = re.compile(r"[A-Za-z0-9]+"), 25
+
+
+def without_quotes(x, statement: str):
+    """The same record, without any run of 25 or more words that also stands in the statement."""
+    if isinstance(x, dict):
+        return {k: without_quotes(v, statement) for k, v in x.items()}
+    if isinstance(x, list):
+        return [without_quotes(v, statement) for v in x]
+    if not isinstance(x, str):
+        return x
+    words, known = list(WORD.finditer(x)), [w.lower() for w in WORD.findall(statement)]
+    runs = {tuple(known[i : i + RUN]) for i in range(len(known) - RUN + 1)}
+    quoted = sorted({n for i in range(len(words) - RUN + 1) if tuple(w[0].lower() for w in words[i : i + RUN]) in runs for n in range(i, i + RUN)})
+    out, at = [], 0
+    for first in (n for n in quoted if n - 1 not in quoted):
+        last = first
+        while last + 1 in quoted:
+            last += 1
+        out += [x[at : words[first].start()], f"[{last - first + 1} words of the statement left out]"]
+        at = words[last].end()
+    return "".join([*out, x[at:]])
 
 
 def word_for(s: dict, attempts: list[dict], judged: dict, disputed: dict) -> str | None:
@@ -41,10 +66,11 @@ def records(name: str) -> list[dict]:
         attempts = [arms for _, arms in sorted(decided[s["run"]], key=lambda x: x[0])]
         if s["set"] == "lcb":  # the examples in the report are part of the statement
             s["report"] = s["report"].split("\n")[0]
-        out.append({
+        record = {
             **{k: s[k] for k in ("run", "task", "worker", "set", "status", "work_tokens", "code", "report")},
             "adjudicated": word_for(s, attempts, judged, disputed), "judged": judged.get(s["run"], {}).get("asked", []), "attempts": attempts,
-        })  # fmt: skip
+        }  # fmt: skip
+        out.append(without_quotes(record, s["text"]) if s["set"] == "lcb" else record)
     return out
 
 

@@ -181,3 +181,14 @@ the main comparison with the code as first frozen.
    submissions that have both. The difference and its interval always did (`analyze.py`).
 7. The count of what each way of settling keeps set three attempts of `solve` against one of `blind`. It uses the
    first attempt for both (`analyze.py`).
+
+**24 December 2026, after the last review and before any rate was read.** The corrections above were applied and every
+case was decided again (second entry in `freeze.json`). Each step ran twice before the corrections and twice after
+them, and each time it asked again for whatever had not come. So a call got up to 28 tries, where this plan says at
+most seven. For the main reviewer, three solutions came only after the seventh try, and seven never came. For the
+second reviewer, three answers came late, and one solution and one review never came.
+
+**24 December 2026, after the results were read.** `export.py` leaves out runs of 25 or more words from a
+LiveCodeBench statement (third entry in `freeze.json`). Two records had one, both from an example: a submission that
+holds the expected output, and a case that uses the input. No number changes. I also counted the main comparison
+without the three late solutions, and both differences stay within 0.1 points.

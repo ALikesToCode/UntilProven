@@ -19,6 +19,7 @@ import audit  # noqa: E402
 import breakdown  # noqa: E402
 import calls  # noqa: E402
 import charts  # noqa: E402
+import export  # noqa: E402
 import freeze  # noqa: E402
 import lcb  # noqa: E402
 import own_reviewer  # noqa: E402
@@ -442,6 +443,14 @@ class AfterTheFreeze(unittest.TestCase):
         arms = {"_solve": "solve", "hunt": {"reproduced": 1, "cases": [case]}}
         ends = [report.ending({"status": s, "adjudicated": a}, arms) for s, a in (("fail", "specified"), ("pass", "defect"), ("pass", None))]
         self.assertEqual(ends, ["Caught", "Refused, and it has a mistake", "Refused, and it is right"])
+
+    def test_a_long_example_from_a_statement_stays_out_of_a_record(self):
+        numbers = [str(n) for n in range(100, 130)]
+        statement = "Print the sums.\n" + "\n".join(numbers) + "\nThat is all."
+        record = {"code": "ANSWERS = [" + ", ".join(numbers) + "]\nprint(ANSWERS)", "attempts": [{"call": " ".join(numbers[:24]), "tokens": 7, "right": None}]}
+        found = export.without_quotes(record, statement)
+        self.assertEqual(found["code"], "ANSWERS = [[30 words of the statement left out]]\nprint(ANSWERS)")
+        self.assertEqual(found["attempts"], record["attempts"])
 
     def test_the_end_of_an_axis_is_the_next_ten(self):
         self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])
