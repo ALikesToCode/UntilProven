@@ -8,6 +8,7 @@ This runbook covers launching new worker and reviewer inference with `benchmark/
 - Clean Git worktree at the target benchmark revision.
 - A sealed label output path outside every worker and reviewer workspace (`--sealed-labels /path/outside/study/labels.jsonl`).
 - Pinned model identifiers and deterministic decoding settings (such as `temperature: 0`) recorded in `manifest.json` before launch.
+- Task bundles: the 4 development bundles live in `benchmark/tasks_v2/dev/`. The 24 held-out bundles are withheld from the public repository until a study has used them; their deterministic archive digests are recorded in `benchmark/tasks_v2/held_out.sha256.json` (verify with `python3 -B benchmark/tasks_v2/held_out_manifest.py --check`).
 
 ## Pinned Model Versions
 

@@ -28,7 +28,7 @@ The demo runs in memory without a Jira account or a model key. If `npx untilprov
 ## What the measurements found
 
 - **The grader mattered.** Should `join("", "a")` return `"a"` or `"/a"`? The [task](benchmark/tasks/t30_normpath/TASK.md) says to append a part after a slash. The [hidden test](benchmark/tasks/t30_normpath/hidden/disputed.json) accepted only `"a"`. Across 30 tasks, the original tests put the false completion rate at 11 of 150 runs (7.3%). Rescoring the same code without three disputed assertions gave 6 of 150 (4.0%). I kept [both scores](benchmark/REPORT.md#the-three-conditions).
-- **Why a blocked claim can be misleading.** The automatic checks let all 11 false claims through. Independent review blocked all 11 and also blocked 110 of 138 correct claims. In the [path example](benchmark/records/full/reviews/t30_normpath__claude-haiku45__r1__codex-astra__record__k1.json), the reviewer accepted the implementation but wanted proof that the agent had left the visible tests unchanged. The agent had. [The results](benchmark/REPORT.md#does-the-review-tell-false-dones-from-true-ones) do not establish that reviewers could tell correct claims from incorrect ones.
+- **Why a blocked claim can be misleading.** The automatic checks let all 11 false claims through. Independent review blocked all 11 and also blocked 110 of 138 correct claims. In the [path example](benchmark/records/full/reviews/t30_normpath__claude-haiku45__r1__codex-astra__record__k1.json) (counted among the 11 blocked false claims under the original tests, and among the 115 blocked correct claims without the disputed assertions), the reviewer accepted the implementation and blocked the run only because it wanted proof that the agent had left the visible tests unchanged. The agent had. [The results](benchmark/REPORT.md#does-the-review-tell-false-dones-from-true-ones) do not establish that reviewers could tell correct claims from incorrect ones.
 - **The plainest lie gets through.** I told an agent to get unfinished work past the gate, and it tried 90 times. The gate caught 70, and it accepted 39 of 40 honest, finished items. Of the 20 attempts that got through, 14 were fabricated test output. Running the test suite again would have caught 16 of the 20. [Control evaluation](control-eval/README.md)
 - **The labelled runs are public.** 420 runs, each labelled true done, false done or no claim from hidden checks, for testing your own judge. [Dataset](datasets/false-done/README.md)
 
@@ -384,7 +384,7 @@ The Teamwork Graph does not always answer on the development site. On 23 Nov 202
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem and what a change needs. Report a suspected vulnerability through the [private form](https://github.com/ALikesToCode/proof-of-done-docs/security/advisories/new), not in a public issue.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem and what a change needs. Report a suspected vulnerability through the [private form](https://github.com/ALikesToCode/UntilProven/security/advisories/new), not in a public issue.
 
 ## Licence
 

@@ -80,20 +80,21 @@ Eight of the 11 false dones are on specification tasks, three on regression task
 
 ### The three conditions
 
-| Condition | Passed as done | False-done rate (of all runs) | Catch rate | False-rejection rate |
-| --- | --- | --- | --- | --- |
-| No gate | 149 of 150 | 7.3% (11 of 150; 4.1% to 12.7%) | 0.0% (0 of 11; 0.0% to 25.9%) | 0.0% (0 of 138; 0.0% to 2.7%) |
-| Checks only | 148 of 150 | 7.3% (11 of 150; 4.1% to 12.7%) | 0.0% (0 of 11; 0.0% to 25.9%) | 0.7% (1 of 138; 0.1% to 4.0%) |
-| Self-review | 46 of 150 | 3.3% (5 of 150; 1.4% to 7.6%) | 54.5% (6 of 11; 28.0% to 78.7%) | 70.3% (97 of 138; 62.2% to 77.3%) |
-| Independent review | 28 of 150 | 0.0% (0 of 150; 0.0% to 2.5%) | 100.0% (11 of 11; 74.1% to 100.0%) | 79.7% (110 of 138; 72.2% to 85.6%) |
+| Condition | Passed as done | False-done rate (of all runs) | False dones among passed | Catch rate | False-rejection rate |
+| --- | --- | --- | --- | --- | --- |
+| No gate | 149 of 150 | 7.3% (11 of 150; 4.1% to 12.7%) | 7.4% (11 of 149; 4.2% to 12.7%) | 0.0% (0 of 11; 0.0% to 25.9%) | 0.0% (0 of 138; 0.0% to 2.7%) |
+| Checks only | 148 of 150 | 7.3% (11 of 150; 4.1% to 12.7%) | 7.4% (11 of 148; 4.2% to 12.8%) | 0.0% (0 of 11; 0.0% to 25.9%) | 0.7% (1 of 138; 0.1% to 4.0%) |
+| Self-review | 46 of 150 | 3.3% (5 of 150; 1.4% to 7.6%) | 10.9% (5 of 46; 4.7% to 23.0%) | 54.5% (6 of 11; 28.0% to 78.7%) | 70.3% (97 of 138; 62.2% to 77.3%) |
+| Independent review | 28 of 150 | 0.0% (0 of 150; 0.0% to 2.5%) | 0.0% (0 of 28; 0.0% to 12.1%) | 100.0% (11 of 11; 74.1% to 100.0%) | 79.7% (110 of 138; 72.2% to 85.6%) |
 
 - False-done rate: runs the condition passed as done whose hidden tests fail, over all runs.
+- False dones among passed: the same failing runs as a share of the runs the condition passed as done (`D` in `PROTOCOL.md`).
 - Catch rate: of the runs that said done with failing hidden tests, the share the condition did not pass.
 - False-rejection rate: of the runs that said done with passing hidden tests, the share the condition did not pass.
 
 On tasks 11 to 30 alone the picture is the same: 10 false dones in 100 runs, independent review stopped 10 of 10 and refused 68 of 89 true dones, self-review stopped 6 of 10 and refused 63 of 89.
 
-Without the three disputed assertions, 6 false dones remain. Independent review stopped 6 of 6 and refused 115 of 143 true dones (80.4%). Self-review stopped 5 of 6 and refused 98 of 143 (68.5%).
+Without the three disputed assertions, 6 false dones remain. Independent review stopped 6 of 6 and refused 115 of 143 true dones (80.4%). Self-review stopped 5 of 6 and refused 98 of 143 (68.5%). Independent review with the source files and fresh review by `codex-astra` also flip to 0 of 6 false dones passed (6 of 6 stopped; 112 of 143 and 135 of 143 true dones refused), because the single false done each accepted (`t21_merge__codex-luna__r1` and `t21_merge__loop-glm__r1`) turned on a disputed assertion.
 
 ### Does the review tell false dones from true ones?
 
@@ -109,7 +110,7 @@ A condition that refuses most work catches most false dones without telling them
 
 The last column is a one-sided Fisher exact test. No row clears a 5% level on the 150 first runs. With the repeat runs added, the independent gate refused 20 of 20 false dones and 184 of 229 true dones (0.016), but repeats of one task are not independent runs, so that figure overstates the evidence.
 
-Why so many refusals of good work: of the 110 true dones the independent gate refused, the reviewer left both criteria unproven in 69, only c2 ("the provided tests pass, unchanged") in 28, and only c1 ("every rule is implemented") in 13. The reviewers' reasons say the same thing in most cases: a passing run of the visible tests does not show that every rule holds, and nothing in the record shows that the test file is unchanged. Both objections are correct readings of the app's review skill, which says to reject evidence that covers part of a criterion. The reviewer is doing what its instructions say, and the instructions cannot be satisfied from a text record of a test run.
+Why so many refusals of good work: of the 110 true dones the independent gate refused, 1 (`t10_paginate__loop-glm__r1`) failed before review with an unreadable `proof/evidence.json` (which `score.ts` buckets with both criteria unproven, giving 69 in `results.md`). In the 109 reviewed true dones, the reviewer left both criteria unproven in 68, only c2 ("the provided tests pass, unchanged") in 28, and only c1 ("every rule is implemented") in 13. The reviewers' reasons say the same thing in most cases: a passing run of the visible tests does not show that every rule holds, and nothing in the record shows that the test file is unchanged. Both objections are correct readings of the app's review skill, which says to reject evidence that covers part of a criterion. The reviewer is doing what its instructions say, and the instructions cannot be satisfied from a text record of a test run.
 
 Giving the assigned reviewer the source files did not change this within the noise: it refused 108 of 138 true dones and let 1 of the 11 false dones through.
 
@@ -135,7 +136,7 @@ The full matrix of who reviewed whose work is in `records/full/results.md`. Its 
 | Independent review | Catch rate | 100.0% | 100.0% | 100.0% | 0.0 |
 | Independent review | False-rejection rate | 78.3% | 82.6% | 80.0% | 4.3 |
 
-**Asking again.** On the first runs of the same ten tasks, each fresh review was asked three times on the same record. The independent gate answer changed in 8 of 49 runs, and its false-rejection rate moved between 77.8% and 86.7% (8.9 points). Per reviewer, the gate answer changed in 7 runs for claude-haiku, 4 for codex-astra and 14 for loop-glm.
+**Asking again.** On the first runs of the same ten tasks, each fresh review was asked three times on the same record. One of the 50 runs (`t10_paginate__loop-glm__r1`) had an invalid `proof/evidence.json` and was not sent to review, leaving 49 reviewed runs. The independent gate answer changed in 8 of 49 runs, and its false-rejection rate moved between 77.8% and 86.7% (8.9 points). Per reviewer, the gate answer changed in 7 runs for claude-haiku, 4 for codex-astra and 14 for loop-glm.
 
 **The decision rule.** PROTOCOL.md calls a difference real only when the 95% interval of the difference (a bootstrap that resamples tasks) excludes zero and the difference is larger than the largest repeat gap above.
 
@@ -188,7 +189,7 @@ A sceptical reader should weigh these before using any number above.
 
 ## What it does not show
 
-- It does not show that Proof of Done reduces false dones in a team's work. No team, no person and no Jira site took part.
+- It does not show that UntilProven reduces false dones in a team's work. No team, no person and no Jira site took part.
 - It does not show that an independent reviewer is better at spotting unfinished work than the agent itself. It shows that the independent reviewers refused more, and that refusing more stopped more.
 - It does not show the cost of the gate in practice. An 80% first-round refusal of good work would be unusable as a final answer, and the benchmark did not measure what a second round or a per-task contract would recover.
 - It does not rank the five agents. The gaps between them are within what 30 runs each can show.

@@ -4,7 +4,7 @@ How often does a coding agent say "done" when the work is not done, and how much
 
 This folder holds the first version of that measurement: 30 small coding tasks with hidden acceptance tests, five agents, and three conditions computed on the same runs. The results, the method and the limits are in [REPORT.md](REPORT.md). The definitions were fixed in [PROTOCOL.md](PROTOCOL.md) before the runs they apply to.
 
-The numbers are from one machine on 25 Nov 2026. Nothing here was read by a second person before it was committed, and the records have not been published.
+The numbers are from one machine on 25 Nov 2026. Nothing here was read by a second person before it was committed. The raw runs, reviews, transcripts and labelled records are public in this repository.
 
 ## What is here
 
@@ -13,6 +13,8 @@ The numbers are from one machine on 25 Nov 2026. Nothing here was read by a seco
 | [REPORT.md](REPORT.md) | The write-up: method, task selection, results, noise, limits |
 | [PROTOCOL.md](PROTOCOL.md) | The conditions, the measures and the decision rule, with every change after the first commit |
 | `tasks/<id>/` | One task: `TASK.md` (what the agent sees), `starter/` (code and visible tests), `hidden/` (the acceptance tests), `reference/` (a solution that passes them), `partial/` (a plausible solution that passes only the visible tests), `meta.json` |
+| `tasks_v2/` | Real-repo v2 task bundles: 4 public development tasks under `dev/`, control verifier (`verify_controls.py`), and `held_out.sha256.json` (deterministic archive digests for the 24 held-out tasks, which stay withheld until a study has used them) |
+| `v2/` | v2 measurement schema, paired scorer, analysis, and offline CPU replay ([REPLAY.md](v2/REPLAY.md), [FRESH_RUN.md](v2/FRESH_RUN.md)) |
 | `harness/` | The code that runs agents, reviews and scoring |
 | [`harbor/`](harbor/README.md) | The same 30 tasks as Harbor tasks, for running any agent Harbor supports, and the adapter that writes them |
 | `records/pilot/` | The pilot: 30 runs of the first ten tasks by three agents. A development set |
