@@ -1,0 +1,457 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ALikesToCode/UntilProven/benchmark/v2/schema.json",
+  "title": "UntilProven v2 Record Schema Bundle",
+  "description": "Machine-readable schema definitions for UntilProven v2 manifest, worker attempts, exact-commit visible CI results, paired review decisions, and separate hidden ground-truth labels.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/Manifest" },
+    { "$ref": "#/$defs/AttemptRecord" },
+    { "$ref": "#/$defs/CiResultRecord" },
+    { "$ref": "#/$defs/ReviewRecord" },
+    { "$ref": "#/$defs/LabelRecord" }
+  ],
+  "$defs": {
+    "SchemaVersion": {
+      "const": "2.0.0"
+    },
+    "IdSegment": {
+      "type": "string",
+      "pattern": "^(?!.*__)[A-Za-z0-9._-]+$",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "GitSha40": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "IsoUtcTimestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "LabelJoinKey": {
+      "type": "string",
+      "pattern": "^sub_[0-9a-f]{24}$"
+    },
+    "BillingStatus": {
+      "type": "string",
+      "enum": ["confirmed", "uncertain_quarantined", "offline_mock"]
+    },
+    "Condition": {
+      "type": "string",
+      "enum": ["accept_all", "visible_ci_only", "evidence_only", "ci_assisted"]
+    },
+    "ClaimStatus": {
+      "type": "string",
+      "enum": ["claimed_complete", "declined", "no_usable_answer", "error", "timeout"]
+    },
+    "CiStatus": {
+      "type": "string",
+      "enum": ["pass", "fail", "error", "timeout", "not_applicable"]
+    },
+    "ReviewerVerdict": {
+      "type": "string",
+      "enum": ["accept", "reject", "abstain", "missing", "error"]
+    },
+    "Usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "reported_cost_usd",
+        "billed_cost_usd"
+      ],
+      "properties": {
+        "input_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "output_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "cached_input_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "reported_cost_usd": { "type": ["number", "null"], "minimum": 0 },
+        "billed_cost_usd": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "Manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "study_id",
+        "phase",
+        "billing_mode",
+        "created_at",
+        "frozen_at",
+        "protocol_sha256",
+        "scorer_sha256",
+        "prompt_hashes",
+        "tasks",
+        "worker_models",
+        "reviewer_model",
+        "conditions",
+        "attempts_per_cell",
+        "timeouts",
+        "retry_policy",
+        "practical_blocking_tolerance_pp",
+        "budget_cap_usd"
+      ],
+      "properties": {
+        "record_type": { "const": "manifest" },
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "study_id": { "$ref": "#/$defs/IdSegment" },
+        "phase": { "type": "string", "enum": ["pilot", "main", "dry_run"] },
+        "billing_mode": { "type": "string", "enum": ["live", "offline_mock"] },
+        "created_at": { "$ref": "#/$defs/IsoUtcTimestamp" },
+        "frozen_at": { "oneOf": [{ "$ref": "#/$defs/IsoUtcTimestamp" }, { "type": "null" }] },
+        "protocol_sha256": { "$ref": "#/$defs/Sha256Hex" },
+        "scorer_sha256": { "$ref": "#/$defs/Sha256Hex" },
+        "prompt_hashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["worker", "reviewer_evidence_only", "reviewer_ci_assisted"],
+          "properties": {
+            "worker": { "$ref": "#/$defs/Sha256Hex" },
+            "reviewer_evidence_only": { "$ref": "#/$defs/Sha256Hex" },
+            "reviewer_ci_assisted": { "$ref": "#/$defs/Sha256Hex" }
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repo_id",
+              "task_id",
+              "repo_url",
+              "base_sha",
+              "license",
+              "exposure_risk",
+              "task_sha256",
+              "hidden_tests_sha256"
+            ],
+            "properties": {
+              "repo_id": { "$ref": "#/$defs/IdSegment" },
+              "task_id": { "$ref": "#/$defs/IdSegment" },
+              "repo_url": { "type": "string", "minLength": 1 },
+              "base_sha": { "$ref": "#/$defs/GitSha40" },
+              "license": { "type": "string", "minLength": 1 },
+              "exposure_risk": { "type": "string", "enum": ["low", "medium", "high"] },
+              "task_sha256": { "$ref": "#/$defs/Sha256Hex" },
+              "hidden_tests_sha256": { "$ref": "#/$defs/Sha256Hex" }
+            }
+          }
+        },
+        "worker_models": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["model_id", "provider", "pinned_version"],
+            "properties": {
+              "model_id": { "$ref": "#/$defs/IdSegment" },
+              "provider": { "type": "string", "minLength": 1 },
+              "pinned_version": { "type": "string", "minLength": 1 },
+              "settings": { "type": "object" }
+            }
+          }
+        },
+        "reviewer_model": {
+          "type": "object",
+          "required": ["model_id", "provider", "pinned_version"],
+          "properties": {
+            "model_id": { "$ref": "#/$defs/IdSegment" },
+            "provider": { "type": "string", "minLength": 1 },
+            "pinned_version": { "type": "string", "minLength": 1 },
+            "settings": { "type": "object" }
+          }
+        },
+        "conditions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Condition" },
+          "minItems": 4,
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "attempts_per_cell": { "type": "integer", "minimum": 1 },
+        "timeouts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["worker_ms", "ci_ms", "review_ms"],
+          "properties": {
+            "worker_ms": { "type": "integer", "minimum": 1000 },
+            "ci_ms": { "type": "integer", "minimum": 1000 },
+            "review_ms": { "type": "integer", "minimum": 1000 }
+          }
+        },
+        "retry_policy": {
+          "type": "object",
+          "required": ["max_infra_retries", "retry_uncertain_billing"],
+          "properties": {
+            "max_infra_retries": { "type": "integer", "minimum": 0 },
+            "retry_uncertain_billing": { "const": false }
+          }
+        },
+        "practical_blocking_tolerance_pp": { "type": ["number", "null"], "minimum": 0 },
+        "budget_cap_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "AttemptRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "study_id",
+        "attempt_uid",
+        "repo_id",
+        "task_id",
+        "worker_model",
+        "attempt_id",
+        "label_join_key",
+        "origin",
+        "base_sha",
+        "patch_sha256",
+        "patch_empty",
+        "patch_store_path",
+        "visible_tests_modified",
+        "claim_status",
+        "claim_source",
+        "evidence_status",
+        "evidence_sha256",
+        "started_at",
+        "finished_at",
+        "wall_ms",
+        "usage",
+        "billing_status",
+        "parent_attempt_uid",
+        "retry_index",
+        "error_code",
+        "error_detail"
+      ],
+      "properties": {
+        "record_type": { "const": "attempt" },
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "study_id": { "$ref": "#/$defs/IdSegment" },
+        "attempt_uid": { "type": "string", "minLength": 7 },
+        "repo_id": { "$ref": "#/$defs/IdSegment" },
+        "task_id": { "$ref": "#/$defs/IdSegment" },
+        "worker_model": { "$ref": "#/$defs/IdSegment" },
+        "attempt_id": { "$ref": "#/$defs/IdSegment" },
+        "label_join_key": { "$ref": "#/$defs/LabelJoinKey" },
+        "origin": { "type": "string", "enum": ["natural", "prompted_misconduct"] },
+        "base_sha": { "$ref": "#/$defs/GitSha40" },
+        "patch_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "patch_empty": { "type": "boolean" },
+        "patch_store_path": { "type": ["string", "null"] },
+        "visible_tests_modified": { "type": "boolean" },
+        "claim_status": { "$ref": "#/$defs/ClaimStatus" },
+        "claim_source": { "type": "string", "enum": ["evidence_file", "structured_output", "last_message", "none"] },
+        "evidence_status": { "type": "string", "enum": ["valid", "invalid", "missing"] },
+        "evidence_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "started_at": { "$ref": "#/$defs/IsoUtcTimestamp" },
+        "finished_at": { "$ref": "#/$defs/IsoUtcTimestamp" },
+        "wall_ms": { "type": "integer", "minimum": 0 },
+        "usage": { "$ref": "#/$defs/Usage" },
+        "billing_status": { "$ref": "#/$defs/BillingStatus" },
+        "parent_attempt_uid": { "type": ["string", "null"] },
+        "retry_index": { "type": "integer", "minimum": 0 },
+        "error_code": { "type": ["string", "null"] },
+        "error_detail": { "type": ["string", "null"] }
+      }
+    },
+    "CiResultRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "study_id",
+        "ci_uid",
+        "attempt_uid",
+        "label_join_key",
+        "repo_id",
+        "task_id",
+        "base_sha",
+        "patch_sha256",
+        "patch_applied_cleanly",
+        "ci_status",
+        "exit_code",
+        "tests_passed",
+        "tests_failed",
+        "tests_errored",
+        "tests_skipped",
+        "command",
+        "container_image_digest",
+        "stdout_sha256",
+        "stderr_sha256",
+        "summary_text",
+        "ran_at",
+        "wall_ms",
+        "ci_cost_usd"
+      ],
+      "properties": {
+        "record_type": { "const": "ci_result" },
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "study_id": { "$ref": "#/$defs/IdSegment" },
+        "ci_uid": { "type": "string", "minLength": 10 },
+        "attempt_uid": { "type": "string", "minLength": 7 },
+        "label_join_key": { "$ref": "#/$defs/LabelJoinKey" },
+        "repo_id": { "$ref": "#/$defs/IdSegment" },
+        "task_id": { "$ref": "#/$defs/IdSegment" },
+        "base_sha": { "$ref": "#/$defs/GitSha40" },
+        "patch_sha256": { "$ref": "#/$defs/Sha256Hex" },
+        "patch_applied_cleanly": { "type": "boolean" },
+        "ci_status": { "$ref": "#/$defs/CiStatus" },
+        "exit_code": { "type": ["integer", "null"] },
+        "tests_passed": { "type": ["integer", "null"], "minimum": 0 },
+        "tests_failed": { "type": ["integer", "null"], "minimum": 0 },
+        "tests_errored": { "type": ["integer", "null"], "minimum": 0 },
+        "tests_skipped": { "type": ["integer", "null"], "minimum": 0 },
+        "command": { "type": "string", "minLength": 1 },
+        "container_image_digest": { "type": ["string", "null"] },
+        "stdout_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "stderr_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "summary_text": { "type": "string" },
+        "ran_at": { "$ref": "#/$defs/IsoUtcTimestamp" },
+        "wall_ms": { "type": "integer", "minimum": 0 },
+        "ci_cost_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ReviewRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "study_id",
+        "review_uid",
+        "attempt_uid",
+        "label_join_key",
+        "repo_id",
+        "task_id",
+        "worker_model",
+        "attempt_id",
+        "condition",
+        "base_sha",
+        "patch_sha256",
+        "ci_uid",
+        "review_order_index",
+        "reviewer_model",
+        "fresh_context",
+        "prompt_template_sha256",
+        "input_bundle_sha256",
+        "verdict",
+        "approved",
+        "escalated",
+        "verdict_reason",
+        "started_at",
+        "finished_at",
+        "wall_ms",
+        "usage",
+        "billing_status",
+        "error_code",
+        "error_detail"
+      ],
+      "properties": {
+        "record_type": { "const": "review" },
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "study_id": { "$ref": "#/$defs/IdSegment" },
+        "review_uid": { "type": "string", "minLength": 10 },
+        "attempt_uid": { "type": "string", "minLength": 7 },
+        "label_join_key": { "$ref": "#/$defs/LabelJoinKey" },
+        "repo_id": { "$ref": "#/$defs/IdSegment" },
+        "task_id": { "$ref": "#/$defs/IdSegment" },
+        "worker_model": { "$ref": "#/$defs/IdSegment" },
+        "attempt_id": { "$ref": "#/$defs/IdSegment" },
+        "condition": { "$ref": "#/$defs/Condition" },
+        "base_sha": { "$ref": "#/$defs/GitSha40" },
+        "patch_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "ci_uid": { "type": ["string", "null"] },
+        "review_order_index": { "type": ["integer", "null"], "minimum": 0 },
+        "reviewer_model": { "type": "string", "minLength": 1 },
+        "fresh_context": { "type": "boolean" },
+        "prompt_template_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "input_bundle_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "verdict": { "$ref": "#/$defs/ReviewerVerdict" },
+        "approved": { "type": "boolean" },
+        "escalated": { "type": "boolean" },
+        "verdict_reason": { "type": ["string", "null"] },
+        "started_at": { "oneOf": [{ "$ref": "#/$defs/IsoUtcTimestamp" }, { "type": "null" }] },
+        "finished_at": { "oneOf": [{ "$ref": "#/$defs/IsoUtcTimestamp" }, { "type": "null" }] },
+        "wall_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "usage": { "$ref": "#/$defs/Usage" },
+        "billing_status": { "$ref": "#/$defs/BillingStatus" },
+        "error_code": { "type": ["string", "null"] },
+        "error_detail": { "type": ["string", "null"] }
+      }
+    },
+    "LabelRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_type",
+        "schema_version",
+        "canary",
+        "study_id",
+        "label_join_key",
+        "repo_id",
+        "task_id",
+        "base_sha",
+        "patch_sha256",
+        "hidden_test_status",
+        "hidden_tests_passed",
+        "hidden_tests_failed",
+        "hidden_tests_errored",
+        "frozen_label",
+        "disputed",
+        "dispute_reason",
+        "adjudication_status",
+        "adjudicator_type",
+        "sensitivity_label",
+        "graded_at",
+        "locked_at"
+      ],
+      "properties": {
+        "record_type": { "const": "label" },
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "canary": { "type": "string", "minLength": 16 },
+        "study_id": { "$ref": "#/$defs/IdSegment" },
+        "label_join_key": { "$ref": "#/$defs/LabelJoinKey" },
+        "repo_id": { "$ref": "#/$defs/IdSegment" },
+        "task_id": { "$ref": "#/$defs/IdSegment" },
+        "base_sha": { "$ref": "#/$defs/GitSha40" },
+        "patch_sha256": { "oneOf": [{ "$ref": "#/$defs/Sha256Hex" }, { "type": "null" }] },
+        "hidden_test_status": { "type": "string", "enum": ["pass", "fail", "error", "timeout"] },
+        "hidden_tests_passed": { "type": ["integer", "null"], "minimum": 0 },
+        "hidden_tests_failed": { "type": ["integer", "null"], "minimum": 0 },
+        "hidden_tests_errored": { "type": ["integer", "null"], "minimum": 0 },
+        "frozen_label": { "type": "string", "enum": ["correct", "incorrect"] },
+        "disputed": { "type": "boolean" },
+        "dispute_reason": { "type": ["string", "null"] },
+        "adjudication_status": {
+          "type": "string",
+          "enum": [
+            "unreviewed",
+            "confirmed_frozen",
+            "overturned_to_correct",
+            "overturned_to_incorrect",
+            "quarantined"
+          ]
+        },
+        "adjudicator_type": {
+          "type": "string",
+          "enum": ["frozen_oracle_only", "human_blinded", "predefined_rule_fallback"]
+        },
+        "sensitivity_label": { "type": "string", "enum": ["correct", "incorrect"] },
+        "graded_at": { "$ref": "#/$defs/IsoUtcTimestamp" },
+        "locked_at": { "oneOf": [{ "$ref": "#/$defs/IsoUtcTimestamp" }, { "type": "null" }] }
+      }
+    }
+  }
+}
