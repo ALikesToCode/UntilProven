@@ -16,6 +16,7 @@ The plan is in [PROTOCOL.md](PROTOCOL.md), fixed before the held-out sets were r
 | [referee.py](referee.py), [adjudicate.py](adjudicate.py) | Who was right about a disputed case. Only the analysis uses it |
 | [analyze.py](analyze.py), [stats.py](stats.py) | The numbers and their intervals |
 | [config.json](config.json), [freeze.py](freeze.py), `freeze.json` | The sets, the models, and the digests of all of the above |
+| [breakdown.py](breakdown.py), [charts.py](charts.py), [audit.py](audit.py), [own_reviewer.py](own_reviewer.py) | Written after the freeze. They read the records and decide nothing |
 | `results/` | One record per submission with every decision, and the tables |
 
 ## Replay the numbers
@@ -26,6 +27,19 @@ Python 3.10 or newer, standard library only. No model, key or sandbox is needed:
 python3 analyze.py                  # reads results/records-*.jsonl, writes results/results.json and results.md
 python3 -m unittest test_study      # the parsers, the comparison of results, the statistics
 ```
+
+## Test your own reviewer
+
+The same submissions work for any reviewer, a model or a person:
+
+```
+python3 own_reviewer.py items >items.jsonl            # task, code and report of every submission, no labels
+python3 own_reviewer.py score your-decisions.jsonl    # {"run": "...", "reject": true} per line
+```
+
+The second command prints what your reviewer catches and what it wrongly refuses, next to the two gates of
+the study on the same submissions, with intervals. LiveCodeBench statements are not in this folder, so
+those items carry the question id instead of the text.
 
 ## Run it again
 

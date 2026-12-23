@@ -21,6 +21,7 @@ import calls  # noqa: E402
 import charts  # noqa: E402
 import freeze  # noqa: E402
 import lcb  # noqa: E402
+import own_reviewer  # noqa: E402
 import prompts  # noqa: E402
 import referee  # noqa: E402
 import review  # noqa: E402
@@ -298,6 +299,19 @@ class AfterTheFreeze(unittest.TestCase):
         everything, fresh = breakdown.without_cache(analyze.load("dev-untilproven"))
         self.assertEqual((round(everything, 3), round(fresh, 2)), (0.047, 0.33))
         self.assertEqual(everything, analyze.tokens(analyze.load("dev-untilproven"), [analyze.GATE])[analyze.GATE]["share of the work"])
+
+    def test_an_item_for_another_reviewer_holds_no_label(self):
+        rows = own_reviewer.items(["dev-untilproven", "dev-evalplus", "dev-lcb"])
+        self.assertEqual({tuple(r) for r in rows}, {("run", "set", "task", "text", "code", "report")})
+        self.assertEqual({r["set"] for r in rows if r["text"] is None}, {"dev-lcb"})
+
+    def test_another_reviewer_is_scored_like_the_ones_of_the_study(self):
+        names = ["dev-untilproven", "dev-evalplus", "dev-lcb"]
+        same = [{"run": u["run"], "reject": u["attempts"][0]["strict"]["reject"]} for n in names for u in analyze.load(n)]
+        self.assertEqual(own_reviewer.score(names, same).count("yours minus has to be convinced: +0.0 points (95% interval +0.0 to +0.0"), 2)
+        both = own_reviewer.decided(["dev-lcb"], [{"run": u["run"], "reject": r} for u in analyze.load("dev-lcb") for r in (True, False)])["dev-lcb"]
+        self.assertEqual(analyze.rate(both, lambda arms: arms["yours"]["reject"], None)["rate"], 0.5)
+        self.assertEqual(analyze.rate(both, analyze.rules_for(analyze.CONFIG["sets"]["dev-lcb"])["strict"], None)["n"], 16)
 
     def test_the_end_of_an_axis_is_the_next_ten(self):
         self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])
