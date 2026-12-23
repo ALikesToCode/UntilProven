@@ -26,6 +26,7 @@ import prompts  # noqa: E402
 import readings  # noqa: E402
 import recount  # noqa: E402
 import referee  # noqa: E402
+import report  # noqa: E402
 import review  # noqa: E402
 import sandbox  # noqa: E402
 import stats  # noqa: E402
@@ -357,6 +358,19 @@ class AfterTheFreeze(unittest.TestCase):
         self.assertEqual(len(found["work that is only too slow counts as wrong"][1]), len(bad) + 3)
         self.assertEqual({name for name, _, _ in found["without lcb"][0]}, {"untilproven", "evalplus"})
         self.assertAlmostEqual(readings.within_sets([("a", "t", 1.0), ("b", "u", 0.0)])[1], 0.5)
+
+    def test_the_report_takes_its_numbers_from_the_records(self):
+        text = "It refused {{a:.1%}} of {{n}}.\n\n{{table main}}\n"
+        self.assertEqual(report.fill(text, {"a": 0.0545, "n": 55}, {"main": "| x |"}), "It refused 5.5% of 55.\n\n| x |\n")
+        with self.assertRaises(KeyError):
+            report.fill("{{not_counted}}", {}, {})
+        self.assertEqual([report.points(x) for x in (-0.0545, 0.16, -0.0001)], ["-5.5", "+16.0", "+0.0"])
+
+    def test_a_refusal_of_work_that_has_a_mistake_is_told_apart(self):
+        case = {"settled": {"solve": {"agrees": True}}}
+        arms = {"_solve": "solve", "hunt": {"reproduced": 1, "cases": [case]}}
+        ends = [report.ending({"status": s, "adjudicated": a}, arms) for s, a in (("fail", "specified"), ("pass", "defect"), ("pass", None))]
+        self.assertEqual(ends, ["Caught", "Refused, and it has a mistake", "Refused, and it is right"])
 
     def test_the_end_of_an_axis_is_the_next_ten(self):
         self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])
