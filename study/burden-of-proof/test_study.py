@@ -1,0 +1,267 @@
+"""python3 -m unittest: reading replies, comparing results, choosing submissions, rates and intervals.
+
+The sandbox tests are skipped where bubblewrap or the study's Python is missing."""
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE / "inside")]
+
+import adjudicate  # noqa: E402
+import analyze  # noqa: E402
+import calls  # noqa: E402
+import freeze  # noqa: E402
+import lcb  # noqa: E402
+import prompts  # noqa: E402
+import referee  # noqa: E402
+import review  # noqa: E402
+import sandbox  # noqa: E402
+import stats  # noqa: E402
+import study  # noqa: E402
+import workers  # noqa: E402
+from values import agree, error_name, same  # noqa: E402
+
+HAS_SANDBOX = bool(shutil.which("bwrap")) and sandbox.PYTHON.exists()
+SUB = {"kind": "function", "entry": "f", "module": None, "text": "Return x + 1.", "code": "def f(x):\n    return x\n", "report": "1 of 1 pass."}
+
+
+class Replies(unittest.TestCase):
+    def test_last_verdict_counts(self):
+        self.assertEqual(review.verdict_of("VERDICT: ACCEPT would be wrong.\n**VERDICT: REJECT**"), "REJECT")
+        self.assertIsNone(review.verdict_of("I accept it."))
+
+    def test_case_in_a_fence(self):
+        text = "CASE\n```python\nresult = f([1, 2])\n```\nEXPECTED: [2, 3]\n\nCASE\n```python\nresult = f([])\n```\nEXPECTED: raises ValueError\nVERDICT: REJECT"
+        self.assertEqual(review.cases_of(text), [{"call": "result = f([1, 2])", "expected": "[2, 3]"}, {"call": "result = f([])", "expected": "raises ValueError"}])
+
+    def test_case_without_fence_or_colon(self):
+        text = "So it fails.\n\nfrom rle import encode\nresult = encode('x')\nEXPECTED 'x'\nVERDICT: REJECT"
+        self.assertEqual(review.cases_of(text), [{"call": "from rle import encode\nresult = encode('x')", "expected": "'x'"}])
+
+    def test_remark_after_the_value(self):
+        self.assertEqual(review.expected_of("3 (because 1 + 2)"), "3")
+        self.assertEqual(review.expected_of("`[1, 2]`"), "[1, 2]")
+        self.assertIsNone(review.expected_of("the sum of both"))
+
+    def test_blind_answer(self):
+        self.assertEqual(review.blind_answer_of("It is 4.\nEXPECTED: 4"), "4")
+        self.assertEqual(review.blind_answer_of("EXPECTED: UNDETERMINED"), "UNDETERMINED")
+        self.assertIsNone(review.blind_answer_of("no idea"))
+
+
+class Values(unittest.TestCase):
+    def test_same(self):
+        self.assertTrue(same((1, 2.0), [1, 2 + 1e-9]))
+        self.assertFalse(same("1", 1))
+        self.assertFalse(same([True], ["True"]))
+
+    def test_an_error_can_be_raised_or_named(self):
+        self.assertTrue(agree("raises ValueError", "'raises ValueError'"))
+        self.assertTrue(agree("raises ValueError", "'ValueError'"))
+        self.assertFalse(agree("raises ValueError", "raises TypeError"))
+        self.assertFalse(agree("raises ValueError", "3"))
+        self.assertIsNone(error_name("no error"))
+
+    def test_printed_output_is_text(self):
+        self.assertTrue(agree("1", "'1'", True))
+        self.assertTrue(agree("'1 2 \\n3\\n'", "'1 2\\n3'", True))
+        self.assertTrue(agree("0.5", "'0.5000001'", True))
+        self.assertFalse(agree("1", "'10'", True))
+        self.assertFalse(agree("1", "'1'"))
+
+    def test_unreadable_values_never_agree(self):
+        self.assertFalse(agree("open('/etc/passwd').read()", "1"))
+
+
+@unittest.skipUnless(HAS_SANDBOX, "needs bubblewrap and STUDY_PYTHON")
+class Sandbox(unittest.TestCase):
+    def test_states(self):
+        payload = {"kind": "function", "code": "def f(x):\n    if x < 0: raise ValueError('no')\n    while x > 9: pass\n    return x\n"}
+        cases = [("result = f(1)", "2"), ("result = f(1)", "1.0"), ("result = f(-1)", "raises ValueError"), ("result = f(-1)", "0"), ("result = f(10)", "11"),
+                 ("result = undefined", "1"), ("result = f(1)", "one"), ("try:\n    f(-1)\nexcept ValueError:\n    result = 'raises ValueError'", "raises ValueError")]  # fmt: skip
+        got = review.probe(payload, [{"call": c, "expected": e} for c, e in cases], per=2)
+        self.assertEqual([g["state"] for g in got], ["value", "value", "raised", "raised", "timeout", "probe_error", "value", "value"])
+        self.assertEqual([review.differs(g) for g in got], [True, False, False, True, True, False, False, False])
+
+    def test_program_and_files(self):
+        cases = [("4", "'5'"), ("4", "5"), ("4", "'6'"), ("x", "'5'")]
+        got = review.probe({"kind": "stdin", "code": "print(int(input()) + 1)"}, [{"call": f"result = run('{given}')", "expected": e} for given, e in cases])
+        self.assertEqual([(g["state"], g["is_expected"]) for g in got], [("value", True), ("value", True), ("value", False), ("raised", False)])
+        got = review.probe({"kind": "files", "files": {"m.py": "N = []\ndef add(x):\n    N.append(x)\n    return len(N)\n"}}, [{"call": "from m import add\nresult = add(1)", "expected": "1"}] * 2)
+        self.assertEqual([g["is_expected"] for g in got], [True, True])  # each case starts afresh
+
+    def test_no_network_and_no_home(self):
+        code = "def f():\n    import os, socket\n    try:\n        socket.create_connection(('1.1.1.1', 53), 1)\n        return 'online'\n    except OSError:\n        return os.path.exists('/home') and bool(os.listdir('/home'))\n"
+        got = review.probe({"kind": "function", "code": code}, [{"call": "result = f()", "expected": "'online'"}])[0]
+        self.assertNotIn("online", got["repr"])
+
+    def test_referee(self):
+        case = {"call": "result = f(1)", "expected": "2", "got": {"state": "value", "repr": "1"}}
+        right, wrong = ({"kind": "function", "code": f"def f(x):\n    return x + {n}\n"} for n in (1, 0))
+        self.assertEqual(referee.judge([case], [right]), ["reviewer"])
+        self.assertEqual(referee.judge([case], [wrong, wrong, right]), ["submission"])
+
+    def test_a_submission_does_not_judge_itself(self):
+        wrong = {"kind": "function", "code": "def f(x):\n    return x\n"}
+        case = {"call": "result = f(1)", "expected": "2", "got": {"state": "value", "repr": "1"}}
+        decisions = [{"run": "a", "task": "t", "arms": {"hunt": {"cases": [case]}}}]
+        referee.add_referee(decisions, {"t": [("a", wrong)]})
+        self.assertNotIn("right", case)
+
+
+class Review(unittest.TestCase):
+    """The whole review step with stored replies, so no model is asked."""
+
+    @unittest.skipUnless(HAS_SANDBOX, "needs bubblewrap and STUDY_PYTHON")
+    def test_from_replies_to_decisions(self):
+        sub = {**SUB, "run": "r", "task": "t", "payload": {"kind": "function", "code": SUB["code"]}}
+        right = "```python\nresult = f(1)\n```\nEXPECTED: 2"
+        wrong = "```python\nresult = f(5)\n```\nEXPECTED: 7"
+        replies = {
+            "verdict": "Fine.\nVERDICT: ACCEPT", "strict": "VERDICT: REJECT", "counter": right + "\nVERDICT: REJECT",
+            "hunt": "CASE\n" + wrong, "tests": "CASE\n" + right + "\nCASE\n" + wrong,
+        }  # fmt: skip
+        with tempfile.TemporaryDirectory() as folder:
+            store, params = calls.Store(Path(folder) / "calls.jsonl"), {"m": {}}
+            keep = lambda prompt, text: store.put({**calls.job("m", prompt, {}, 0), "text": text, "usage": {"prompt_tokens": 10, "completion_tokens": 5}, "s": 1.0})  # noqa: E731
+            for arm, text in replies.items():
+                keep(prompts.build(arm, sub), text)
+            keep(prompts.build("blind", sub, "result = f(1)"), "EXPECTED: 2")
+            keep(prompts.build("blind", sub, "result = f(5)"), "EXPECTED: 6")
+            keep(prompts.build("solve", sub), "```python\ndef f(x):\n    return x + 1\n```")
+            decided = review.review([sub], "m", store, 1, ["m"], ["m"], params, quiet=True)[0]["arms"]
+        spec = {"reviewer": "m", "blind": ["m"], "solve": ["m"]}
+        decided |= {"_blind": "blind m", "_solve": "solve m"}
+        found = {name: rule(decided) for name, rule in analyze.rules_for(spec).items()}
+        self.assertEqual({name for name, rejected in found.items() if not rejected}, {"verdict", "hunt, blind", "hunt, solve", "hunt, blind and solve"})
+        self.assertEqual([analyze.cost(decided, r) for r in ("strict", "hunt, unsettled", "hunt, solve", "tests, blind")], [15, 15, 30, 45])
+        later = {**decided, "_blind": None}  # an attempt in which nobody works cases out by hand
+        self.assertRaises(KeyError, analyze.rules_for(spec)["hunt, blind"], later)
+        self.assertFalse(analyze.rules_for(spec)["hunt, solve"](later))
+
+
+@unittest.skipUnless(HAS_SANDBOX, "needs bubblewrap and STUDY_PYTHON")
+class Adjudication(unittest.TestCase):
+    def test_only_a_wrong_result_that_both_judges_derive_counts(self):
+        sub = {**SUB, "run": "r", "task": "t"}
+        form, slow, wrong = ({"input": i, "expected": "2.0", "actual": a, "timeout": t} for i, a, t in (("[1]", "2", False), ("[8]", "no result after 6 s", True), ("[3]", "4", False)))
+        said = {"result = f(1)": "2", "result = f(8)": "2", "result = f(3)": "2"}
+
+        def answer(jobs, store, **_):
+            for j in jobs:
+                call = next(c for c in said if c in j["messages"][0]["content"])
+                store.records[j["key"]] = {"text": "EXPECTED: " + said[call]}
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(calls, "run", answer):
+            for show, word in (([form, slow], "contested"), ([form, wrong], "specified")):
+                found = adjudicate.failures([sub], {"r": {"show": show}}, calls.Store(Path(folder) / "calls.jsonl"))
+                self.assertEqual([r["word"] for r in found], [word])
+
+
+class Numbers(unittest.TestCase):
+    def test_wilson(self):
+        lo, hi = stats.wilson(110, 138)
+        self.assertAlmostEqual(lo, 0.7224, places=3)
+        self.assertAlmostEqual(hi, 0.8559, places=3)
+
+    def test_mcnemar(self):
+        self.assertAlmostEqual(stats.mcnemar(1, 9), 0.021484375)
+        self.assertEqual(stats.mcnemar(0, 0), 1.0)
+
+    def test_bootstrap_draws_whole_tasks(self):
+        self.assertEqual(stats.cluster_bootstrap([("a", 1, 1)] * 50, draws=200), (1.0, 1.0))
+        lo, hi = stats.cluster_bootstrap([("a", 1, 1)] * 50 + [("b", 0, 1)] * 50, draws=2000)
+        self.assertEqual((lo, hi), (0.0, 1.0))
+
+    def test_rates_and_labels(self):
+        arms = lambda reject: {"verdict": {"reject": reject}}  # noqa: E731
+        rule = lambda a: a["verdict"]["reject"]  # noqa: E731
+        units = [
+            {"task": "a", "status": "pass", "adjudicated": "defect", "attempts": [arms(True), arms(False)]},
+            {"task": "b", "status": "pass", "adjudicated": None, "attempts": [arms(False), arms(False)]},
+            {"task": "c", "status": "fail", "adjudicated": "contested", "attempts": [arms(True), arms(True)]},
+        ]
+        correct = analyze.by_status(units, "pass")
+        self.assertEqual((analyze.rate(correct, rule)["k"], analyze.rate(correct, rule, None)["rate"]), (1, 0.25))
+        self.assertEqual(analyze.repeated(correct, rule), {"n": 2, "attempts": 2, "at least once": 1, "majority": 0, "every time": 0})
+        self.assertEqual([u["status"] for u in analyze.relabel(units)], ["fail", "pass"])
+
+    def test_main_comparison(self):
+        spec = {"reviewer": "m", "blind": [], "solve": ["m"], "arms": ["strict", "hunt"]}
+
+        def unit(n: int, status: str, strict: bool, hunt: bool) -> dict:
+            cases = [{"settled": {"solve m": {"agrees": hunt}}}]
+            arms = {"strict": {"reject": strict}, "hunt": {"reproduced": 1, "cases": cases}, "_blind": None, "_solve": "solve m"}
+            return {"task": f"t{n}", "status": status, "attempts": [arms]}
+
+        wrong = [unit(n, "fail", True, True) for n in range(40)]
+        better = analyze.main_comparison(wrong + [unit(n, "pass", n % 2 == 0, False) for n in range(40)], spec)
+        self.assertEqual([x["holds"] for x in better.values()], [True, True])
+        self.assertEqual(better["P1 false rejections"]["difference"], -0.5)
+        lost = analyze.main_comparison([unit(n, "fail", True, n % 4 > 0) for n in range(40)] + [unit(n, "pass", False, False) for n in range(40)], spec)
+        self.assertEqual([x["holds"] for x in lost.values()], [False, False])
+
+    def test_choice_does_not_depend_on_order(self):
+        subs = [{"run": str(i), "ok": i % 3 > 0} for i in range(30)]
+        self.assertEqual(study.choose(subs, 4, 5), study.choose(subs[::-1], 4, 5))
+        self.assertEqual([s["ok"] for s in study.choose(subs, 2, 2)], [False, False, True, True])
+
+
+class Workers(unittest.TestCase):
+    TASK = {"id": "t", "source": "mbpp", "entry_point": "f", "text": "Add one.", "examples": ["assert f(1) == 2"]}
+
+    def test_reading_a_worker(self):
+        self.assertEqual(workers.code_of("```python\nx = 1\n```\n```python\nx = 1\ny = 2\n```"), "x = 1\ny = 2\n")
+        self.assertEqual(workers.code_of("```python\nx = 1"), "x = 1\n")
+        self.assertEqual(workers.status_of("STATUS: DONE\nSTATUS: NOT DONE"), "NOT DONE")
+
+    @unittest.skipUnless(HAS_SANDBOX, "needs bubblewrap and STUDY_PYTHON")
+    def test_a_run_that_repairs_its_code(self):
+        replies = iter(["```python\ndef f(x):\n    return x\n```", "```python\ndef f(x):\n    return x + 1\n```", "STATUS: DONE"])
+        seen = []
+
+        def ask(messages, turn):
+            seen.append(messages[-1]["content"])
+            return {"text": next(replies), "usage": {"prompt_tokens": 1, "completion_tokens": 1}, "finish": "stop", "served": "m"}
+
+        run = workers.episode(self.TASK, "m", 0, ask)
+        self.assertEqual((run["claim"], run["solutions"], run["examples_pass"], run["usage"]["prompt_tokens"]), ("DONE", 2, True, 3))
+        self.assertIn("0 of 1 pass", seen[1])
+
+    def test_program_output(self):
+        self.assertTrue(lcb.same_output("1 2.0000001 \n", "1 2.0"))
+        self.assertFalse(lcb.same_output("1\n2", "1 2"))
+        self.assertTrue(lcb.same_json("[1, 0.3000000001]", "[1, 0.3]"))
+
+
+class Frozen(unittest.TestCase):
+    def test_a_change_after_the_freeze_shows(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(freeze, "FREEZE", Path(folder) / "freeze.json"):
+            sub = {"run": "r", "status": "pass", "text": "t", "code": "c", "report": "x"}
+            self.assertRaises(SystemExit, freeze.require, "s", [sub])
+            freeze.add("first")
+            freeze.require("s", [sub])
+            freeze.require("s", [sub])
+            self.assertRaises(SystemExit, freeze.require, "s", [{**sub, "status": "fail"}])
+            state = freeze.read()
+            state["freezes"][0]["files"]["review.py"] = "another digest"
+            freeze.write(state)
+            self.assertEqual(freeze.changed(freeze.read()), ["review.py"])
+            self.assertRaises(SystemExit, freeze.require, "s", [sub])
+            self.assertEqual(freeze.add("why it changed"), ["review.py"])
+            self.assertEqual(freeze.changed(freeze.read()), [])
+
+    def test_config_names_only_known_models(self):
+        config = json.loads((HERE / "config.json").read_text())
+        for spec in config["sets"].values():
+            self.assertLessEqual({spec["reviewer"], *spec["blind"], *spec["solve"]}, set(config["params"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
