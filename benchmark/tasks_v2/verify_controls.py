@@ -11,6 +11,11 @@ For each task directory under ``--tasks-dir`` (default: ``benchmark/tasks_v2/dev
    - ``reference``:   visible = PASS, hidden = PASS
    - ``alternative``: visible = PASS, hidden = PASS
 3. Confirms cross-run determinism across runs and writes a JSON receipt.
+
+This checks the benchmark's own control patches, which its authors wrote. It is not a
+grader for agent submissions: a patch can still change what pytest runs, for example
+through ``conftest.py``, pytest settings or an entry point. Agent submissions go through
+``benchmark/harness/isolated_unittest.py``.
 """
 
 from __future__ import annotations
