@@ -214,16 +214,16 @@ export async function captureWorkspacePatch(
     );
     const nameStatusOut = await git(
       workspaceDir,
-      ['diff', '--cached', '--no-ext-diff', '--name-status', '--no-renames', baseSha],
+      ['diff', '--cached', '--no-ext-diff', '--name-status', '--no-renames', '-z', baseSha],
       env,
     );
 
     const fileList: PatchFileEntry[] = [];
-    for (const rawLine of nameStatusOut.split('\n')) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      const [code, ...rest] = line.split('\t');
-      const relPath = rest.join('\t');
+    const tokens = nameStatusOut.split('\0');
+    for (let i = 0; i + 1 < tokens.length; ) {
+      const code = tokens[i++]!;
+      if (!code) continue;
+      const relPath = tokens[i++]!;
       if (!relPath || isExcludedPath(relPath, excludePaths)) continue;
       const status: PatchFileEntry['status'] =
         code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified';
