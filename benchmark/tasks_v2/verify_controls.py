@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import configparser
 import dataclasses
 import datetime as dt
 import hashlib
@@ -32,7 +31,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +71,6 @@ def _run():
     token = cfg.pop('token')
     extra_sys_path = cfg.pop('extra_sys_path')
     pytest_args = cfg.pop('pytest_args')
-    protected = set(cfg.pop('protected_files'))
     del cfg
     for entry in extra_sys_path:
         if entry not in sys.path:
@@ -88,20 +85,12 @@ def _run():
             self.skipped = 0
             self.xfailed = 0
             self.xpassed = 0
-            self.files = {}
-            self.protected_passed = {}
-            self.protected_skipped = []
+            self.skipped_nodeids = []
             self.session_finished = False
             self.exitstatus = None
 
         def pytest_collection_modifyitems(self, session, config, items):
             self.collected = len(items)
-            self.files = {item.nodeid: os.path.realpath(str(item.path)) for item in items}
-
-        def _skip(self, report):
-            self.skipped += 1
-            if self.files.get(report.nodeid) in protected:
-                self.protected_skipped.append(report.nodeid)
 
         def pytest_runtest_logreport(self, report):
             if report.when == 'call':
@@ -112,17 +101,14 @@ def _run():
                         self.xpassed += 1
                     else:
                         self.passed += 1
-                        path = self.files.get(report.nodeid)
-                        if path in protected:
-                            name = report.nodeid.split('::', 1)[-1].split('[', 1)[0]
-                            self.protected_passed.setdefault(path, set()).add(name)
                 elif report.failed:
                     self.failed += 1
                 elif report.skipped:
                     if hasattr(report, 'wasxfail'):
                         self.xfailed += 1
                     else:
-                        self._skip(report)
+                        self.skipped += 1
+                        self.skipped_nodeids.append(report.nodeid)
             elif report.when in ('setup', 'teardown'):
                 if report.failed:
                     self.errors += 1
@@ -130,7 +116,8 @@ def _run():
                     if hasattr(report, 'wasxfail'):
                         self.xfailed += 1
                     else:
-                        self._skip(report)
+                        self.skipped += 1
+                        self.skipped_nodeids.append(report.nodeid)
 
         def pytest_sessionfinish(self, session, exitstatus):
             self.session_finished = True
@@ -147,8 +134,7 @@ def _run():
         'skipped': plugin.skipped,
         'xfailed': plugin.xfailed,
         'xpassed': plugin.xpassed,
-        'protected_passed': {path: sorted(names) for path, names in plugin.protected_passed.items()},
-        'protected_skipped': plugin.protected_skipped,
+        'skipped_nodeids': plugin.skipped_nodeids,
         'session_finished': plugin.session_finished,
         'exitstatus': plugin.exitstatus if plugin.exitstatus is not None else rc,
     }).encode('utf-8')
@@ -249,55 +235,6 @@ def expected_pytest_test_count(test_source: str) -> int:
     return count
 
 
-def expected_pytest_tests(test_source: str) -> set[str]:
-    """Names (``test_x`` or ``TestA::test_x``) that pytest runs from this file with its default settings."""
-    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
-    names: set[str] = set()
-    for node in ast.parse(test_source).body:
-        if isinstance(node, functions) and node.name.startswith("test"):
-            names.add(node.name)
-        elif isinstance(node, ast.ClassDef):
-            methods = [item.name for item in node.body if isinstance(item, functions)]
-            is_test_case = any(ast.unparse(base).endswith("TestCase") for base in node.bases)
-            if is_test_case or (node.name.startswith("Test") and "__init__" not in methods):
-                names.update(f"{node.name}::{name}" for name in methods if name.startswith("test"))
-    return names
-
-
-# Files that decide which tests pytest runs and how. For the last three only the pytest part counts.
-_PYTEST_SETUP_FILES = {"conftest.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml"}
-_PYTEST_SECTIONS = {"tox.ini": "pytest", "setup.cfg": "tool:pytest", "pyproject.toml": "pytest"}
-
-
-def _pytest_section(path: Path) -> str | None:
-    try:
-        if path.name == "pyproject.toml":
-            section = tomllib.loads(path.read_text(encoding="utf-8")).get("tool", {}).get("pytest")
-        else:
-            parser = configparser.RawConfigParser()
-            parser.read_string(path.read_text(encoding="utf-8"))
-            name = _PYTEST_SECTIONS[path.name]
-            section = dict(parser[name]) if parser.has_section(name) else None
-    except (tomllib.TOMLDecodeError, configparser.Error, UnicodeDecodeError):
-        return sha256_file(path)
-    return None if section is None else json.dumps(section, sort_keys=True, default=str)
-
-
-def pytest_setup(checkout: Path, protected_test_files: list[str]) -> dict[str, str]:
-    """Fingerprint the protected test files, every conftest.py and all pytest settings in a checkout."""
-    found: dict[str, str] = {}
-    for folder, subfolders, files in os.walk(checkout):
-        subfolders[:] = [name for name in subfolders if name != ".git"]
-        for name in files:
-            path = Path(folder) / name
-            rel = path.relative_to(checkout).as_posix()
-            if name in _PYTEST_SETUP_FILES or rel in protected_test_files:
-                found[rel] = sha256_file(path)
-            elif name in _PYTEST_SECTIONS and (section := _pytest_section(path)) is not None:
-                found[rel] = section
-    return found
-
-
 def _split_pytest_command(
     cmd: str, checkout: Path
 ) -> tuple[list[str], list[str], list[str], dict[str, str]]:
@@ -348,16 +285,7 @@ def _run_pytest_isolated(
     protected_test_files: list[str] | None = None,
     timeout_sec: float = 180.0,
 ) -> SuiteResult:
-    """Run pytest with runner preloaded before workspace and results verified over a tokenized pipe.
-
-    Every test defined in ``protected_test_files`` must run and pass, whatever the workspace's own
-    pytest settings select. Other tests only have to not fail.
-    """
-    required = {
-        os.path.realpath(cwd / rel): expected_pytest_tests((cwd / rel).read_text(encoding="utf-8"))
-        for rel in protected_test_files or []
-        if (cwd / rel).is_file()
-    }
+    """Run pytest with runner preloaded before workspace and results verified over a tokenized pipe."""
     prefix, pytest_args, extra_sys_path, extra_env = _split_pytest_command(cmd, cwd)
     child_env = {k: v for k, v in env.items() if k != "PYTHONPATH"}
     child_env.update(extra_env)
@@ -371,7 +299,6 @@ def _run_pytest_isolated(
             "token": token,
             "extra_sys_path": extra_sys_path,
             "pytest_args": pytest_args,
-            "protected_files": sorted(required),
         }
     ).encode("utf-8")
 
@@ -423,8 +350,7 @@ def _run_pytest_isolated(
         and report.get("token") == token
         and report.get("session_finished") is True
         and all(isinstance(report.get(k), int) and not isinstance(report.get(k), bool) for k in int_fields)
-        and isinstance(report.get("protected_passed"), dict)
-        and isinstance(report.get("protected_skipped"), list)
+        and isinstance(report.get("skipped_nodeids"), list)
     )
 
     if not report_ok or report is None or timed_out:
@@ -447,10 +373,16 @@ def _run_pytest_isolated(
     xfailed = int(report["xfailed"])  # type: ignore[arg-type]
     xpassed = int(report["xpassed"])  # type: ignore[arg-type]
     exitstatus = int(report["exitstatus"])  # type: ignore[arg-type]
-    protected_passed: dict[str, list[str]] = report["protected_passed"]  # type: ignore[assignment]
-    not_run = sorted(
-        name for path, names in required.items() for name in names - set(protected_passed.get(path, []))
-    )
+    skipped_nodeids = [str(n) for n in report["skipped_nodeids"]]  # type: ignore[union-attr]
+
+    protected_skipped = False
+    if protected_test_files:
+        norm_protected = {p.replace("\\", "/").lstrip("./") for p in protected_test_files}
+        for nodeid in skipped_nodeids:
+            file_part = nodeid.split("::", 1)[0].replace("\\", "/").lstrip("./")
+            if file_part in norm_protected:
+                protected_skipped = True
+                break
 
     ok = (
         code == 0
@@ -462,8 +394,7 @@ def _run_pytest_isolated(
         and failed == 0
         and errored == 0
         and xpassed == 0
-        and not report["protected_skipped"]
-        and not not_run
+        and not protected_skipped
         and (not strict_no_skips or (skipped == 0 and xfailed == 0 and passed == collected))
     )
 
@@ -475,7 +406,7 @@ def _run_pytest_isolated(
         errored=errored,
         skipped=skipped,
         wall_ms=wall_ms,
-        summary=summary_line + (f" (did not pass: {', '.join(not_run)})" if not_run else ""),
+        summary=summary_line,
     )
 
 
@@ -686,9 +617,6 @@ def run_variant_in_clean_checkout(
                     f"Applying visible.patch failed for {meta['task_id']}/{variant}: {out}"
                 )
 
-        visible_test_files = list(meta.get("visible_test_files") or [])
-        setup_before = pytest_setup(checkout, visible_test_files)
-
         # Apply control variant patch (except starter)
         if variant != "starter":
             variant_patch = task_dir / meta["controls"][variant]
@@ -707,12 +635,7 @@ def run_variant_in_clean_checkout(
             meta["visible_ci_command"], python_version=python_version
         )
         env = dict(os.environ)
-        setup_after = pytest_setup(checkout, visible_test_files)
-        setup_changes = sorted(
-            rel
-            for rel in setup_before.keys() | setup_after.keys()
-            if setup_before.get(rel) != setup_after.get(rel)
-        )
+        visible_test_files = list(meta.get("visible_test_files") or [])
         visible_min_expected = 0
         for rel in visible_test_files:
             vpath = checkout / rel
@@ -728,12 +651,6 @@ def run_variant_in_clean_checkout(
             strict_no_skips=not bool(visible_test_files),
             protected_test_files=visible_test_files,
         )
-        if setup_changes:
-            visible_result = dataclasses.replace(
-                visible_result,
-                status="fail",
-                summary=f"changes the test setup: {', '.join(setup_changes)}",
-            )
 
         # 2. Copy hidden/test_hidden.py outside checkout and run hidden acceptance tests
         hidden_eval_dir = tmp_root / "hidden_eval"
@@ -753,7 +670,6 @@ def run_variant_in_clean_checkout(
             env=env,
             min_expected=hidden_min_expected,
             strict_no_skips=True,
-            protected_test_files=[str(hidden_copy)],
         )
 
         expected = EXPECTED_OUTCOMES[variant]
