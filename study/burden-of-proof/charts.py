@@ -13,7 +13,7 @@ import sys
 from html import escape
 from pathlib import Path
 
-from analyze import BASE, CONFIG, GATE, RESULTS, by_status, load, rate, rules_for, values
+from analyze import BASE, CONFIG, GATE, RESULTS, by_status, load, main_comparison, rate, rules_for, values
 
 BLUE, ORANGE = "#257de0", "#f47230"  # the gate and the sceptical reviewer, in every chart
 INK, SOFT, GRID, AXIS, GRAY = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#8f8f8f"
@@ -60,8 +60,8 @@ def top_of(shares: list[float]) -> int:
 
 def main_chart(group: list[str], reviewer: str, path: Path) -> None:
     spec, sets = CONFIG["sets"][group[0]], {n: load(n) for n in group}
-    rules = rules_for(spec)
     rows = [("All three sets", [u for units in sets.values() for u in units])] + [(NAMES[n], units) for n, units in sets.items()]
+    compared = [main_comparison(units, spec) for _, units in rows]  # both rules on the same submissions, as in the report
     many = spec["attempts"] > 1
     svg = Svg(860, 372, f"Correct work refused and wrong work caught by two rules, {reviewer}")
     svg.text(24, 32, f"What each rule refuses and what it catches, {reviewer}", 16, bold=True)
@@ -71,8 +71,8 @@ def main_chart(group: list[str], reviewer: str, path: Path) -> None:
         svg.dot(x + 5, 76, color)
         svg.text(x + 16, 80, words, 12)
         x += 36 + 6.3 * len(words)
-    for status, title, left in (("pass", "Correct work refused (lower is better)", 170), ("fail", "Wrong work caught (higher is better)", 530)):
-        found = [[rate(by_status(units, status), rules[name], None) for name, _, _ in SERIES] for _, units in rows]
+    for status, side, title, left in (("pass", "P1 false rejections", "Correct work refused (lower is better)", 170), ("fail", "P2 catches", "Wrong work caught (higher is better)", 530)):
+        found = [[c[side]["gate"], c[side]["base"]] for c in compared]
         end = 100 if status == "fail" else top_of([r["by task"][1] for pair in found for r in pair if r["n"]])
         place = lambda share, left=left, end=end: left + 300 * share * 100 / end  # noqa: E731
         svg.text(left, 116, title, 13, bold=True)
