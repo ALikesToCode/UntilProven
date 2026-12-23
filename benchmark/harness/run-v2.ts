@@ -21,7 +21,7 @@ import {
   sharedReviewerTemplateHash,
 } from './conditions';
 import type { EvidenceInput } from './gate';
-import { RunLedger } from './ledger';
+import { LedgerIntegrityError, RunLedger } from './ledger';
 import { REPO_DIR, Task, extractJson, loadTasks, parseArgs, runIsolatedUnittest } from './lib';
 import { applyPatchToCleanCheckout, captureWorkspacePatch, copyVerifiedPatch, initBaseRepo } from './patch-store';
 import { agentPrompt } from './prompts';
@@ -106,6 +106,50 @@ export interface StudyRunSummary {
 
 const hashFileOr = (path: string, fallback: string): string => (existsSync(path) ? sha256Hex(readFileSync(path)) : sha256Hex(fallback));
 const evidenceCachePath = (outDir: string, attemptUid: string): string => join(outDir, 'evidence', `${attemptUid}.json`);
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const FROZEN_MANIFEST_FIELDS: ReadonlyArray<keyof ManifestRecord> = [
+  'schema_version',
+  'study_id',
+  'phase',
+  'billing_mode',
+  'protocol_sha256',
+  'scorer_sha256',
+  'prompt_hashes',
+  'tasks',
+  'worker_models',
+  'reviewer_model',
+  'conditions',
+  'attempts_per_cell',
+  'timeouts',
+  'retry_policy',
+  'practical_blocking_tolerance_pp',
+  'budget_cap_usd',
+];
+
+function assertManifestCompatible(existing: ManifestRecord, current: ManifestRecord): void {
+  const differing: string[] = [];
+  for (const field of FROZEN_MANIFEST_FIELDS) {
+    if (canonicalJson(existing[field]) !== canonicalJson(current[field])) {
+      differing.push(field);
+    }
+  }
+  if (differing.length > 0) {
+    throw new LedgerIntegrityError(
+      `Cannot resume study "${existing.study_id}": configuration differs from frozen manifest in field(s): ${differing.join(', ')}`,
+    );
+  }
+}
 
 function readWorkspaceClaim(workspaceDir: string): {
   claimStatus: ClaimStatus;
@@ -251,11 +295,14 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
     }
 
     const revHash = sharedReviewerTemplateHash();
-    const manifest: ManifestRecord = ledger.getManifest() ?? {
+    const existingManifest = ledger.getManifest();
+    const now = new Date().toISOString();
+    const currentManifest: ManifestRecord = {
       record_type: 'manifest', schema_version: SCHEMA_VERSION, study_id: config.studyId,
       phase: config.mode === 'live' ? 'pilot' : 'dry_run',
       billing_mode: config.mode === 'live' ? 'live' : 'offline_mock',
-      created_at: new Date().toISOString(), frozen_at: new Date().toISOString(),
+      created_at: existingManifest?.created_at ?? now,
+      frozen_at: existingManifest?.frozen_at ?? now,
       protocol_sha256: hashFileOr(join(REPO_DIR, 'benchmark', 'v2', 'SCHEMA.md'), 'protocol-v2'),
       scorer_sha256: hashFileOr(join(REPO_DIR, 'benchmark', 'v2', 'schema.json'), 'scorer-v2'),
       prompt_hashes: { worker: sha256Hex(config.tasks.map(agentPrompt).join('\n')), reviewer_evidence_only: revHash, reviewer_ci_assisted: revHash },
@@ -269,7 +316,11 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
       practical_blocking_tolerance_pp: 5.0,
       budget_cap_usd: config.totalBudgetCapUsd,
     };
-    ledger.writeManifest(manifest);
+    if (existingManifest) {
+      assertManifestCompatible(existingManifest, currentManifest);
+    } else {
+      ledger.writeManifest(currentManifest);
+    }
 
     const replayLedger = config.mode === 'replay' && config.replayFromDir ? RunLedger.open(config.replayFromDir) : null;
     const patchStoreDir = config.outDir;

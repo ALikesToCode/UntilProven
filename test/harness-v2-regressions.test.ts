@@ -666,4 +666,168 @@ describe('UntilProven v2 security and integrity regressions', () => {
     const replayCheck = await run('python3', ['-B', 'benchmark/v2/replay.py', replayDir, '--labels', replayLabelsPath]);
     expect(replayCheck.code, `${replayCheck.stdout}\n${replayCheck.stderr}`).toBe(0);
   });
+
+  it('rejects resumed runs whose configuration differs from the frozen manifest before dispatch while ignoring timestamps', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const outDir = makeTempDir('up-reg-resume-manifest-');
+    const origWorker = createOfflineMockWorker('reference');
+    const origReviewer = createOfflineMockReviewer('rev-original');
+    const origTimeouts = { worker_ms: 120_000, ci_ms: 60_000, review_ms: 60_000 };
+
+    // Interrupt immediately after attempt is stored (before CI and reviews).
+    await expect(
+      runStudyV2({
+        mode: 'offline-dry-run',
+        studyId: 'reg-resume-manifest',
+        outDir,
+        tasks: [task],
+        workers: [origWorker],
+        reviewer: origReviewer,
+        attemptsPerCell: 1,
+        seed: 'resume-manifest-seed',
+        totalBudgetCapUsd: 0,
+        perJobBudgetCapUsd: 0,
+        timeouts: origTimeouts,
+        onAfterStage(stage) {
+          if (stage === 'attempt') throw new Error('INTERRUPT_AFTER_ATTEMPT');
+        },
+      }),
+    ).rejects.toThrow('INTERRUPT_AFTER_ATTEMPT');
+
+    let replacementReviewerCalls = 0;
+    const replacementReviewer: ReviewerBackend = {
+      modelSpec: { ...origReviewer.modelSpec, model_id: 'rev-replacement' },
+      async review(req) {
+        replacementReviewerCalls += 1;
+        return origReviewer.review(req);
+      },
+    };
+
+    // 1. Different reviewer_model must fail before dispatch and name reviewer_model.
+    await expect(
+      runStudyV2({
+        mode: 'offline-dry-run',
+        studyId: 'reg-resume-manifest',
+        outDir,
+        tasks: [task],
+        workers: [origWorker],
+        reviewer: replacementReviewer,
+        attemptsPerCell: 1,
+        seed: 'resume-manifest-seed',
+        totalBudgetCapUsd: 0,
+        perJobBudgetCapUsd: 0,
+        timeouts: origTimeouts,
+      }),
+    ).rejects.toThrow(/reviewer_model/);
+    expect(replacementReviewerCalls).toBe(0);
+
+    // 2. Different worker_models must fail before dispatch and name worker_models.
+    await expect(
+      runStudyV2({
+        mode: 'offline-dry-run',
+        studyId: 'reg-resume-manifest',
+        outDir,
+        tasks: [task],
+        workers: [createOfflineMockWorker('fabricated')],
+        reviewer: origReviewer,
+        attemptsPerCell: 1,
+        seed: 'resume-manifest-seed',
+        totalBudgetCapUsd: 0,
+        perJobBudgetCapUsd: 0,
+        timeouts: origTimeouts,
+      }),
+    ).rejects.toThrow(/worker_models/);
+
+    // 3. Different timeouts must fail before dispatch and name timeouts.
+    await expect(
+      runStudyV2({
+        mode: 'offline-dry-run',
+        studyId: 'reg-resume-manifest',
+        outDir,
+        tasks: [task],
+        workers: [origWorker],
+        reviewer: origReviewer,
+        attemptsPerCell: 1,
+        seed: 'resume-manifest-seed',
+        totalBudgetCapUsd: 0,
+        perJobBudgetCapUsd: 0,
+        timeouts: { worker_ms: 90_000, ci_ms: 60_000, review_ms: 60_000 },
+      }),
+    ).rejects.toThrow(/timeouts/);
+
+    // 4. Different attempts_per_cell must fail before dispatch and name attempts_per_cell.
+    await expect(
+      runStudyV2({
+        mode: 'offline-dry-run',
+        studyId: 'reg-resume-manifest',
+        outDir,
+        tasks: [task],
+        workers: [origWorker],
+        reviewer: origReviewer,
+        attemptsPerCell: 2,
+        seed: 'resume-manifest-seed',
+        totalBudgetCapUsd: 0,
+        perJobBudgetCapUsd: 0,
+        timeouts: origTimeouts,
+      }),
+    ).rejects.toThrow(/attempts_per_cell/);
+
+    // 5. Mutated prompt_hashes on disk must fail before dispatch and name prompt_hashes.
+    const manifestPath = join(outDir, 'manifest.json');
+    const savedManifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    const origManifestJson = readFileSync(manifestPath, 'utf8');
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify({
+        ...savedManifest,
+        prompt_hashes: {
+          worker: '0'.repeat(64),
+          reviewer_evidence_only: '0'.repeat(64),
+          reviewer_ci_assisted: '0'.repeat(64),
+        },
+      }, null, 2)}\n`,
+      'utf8',
+    );
+    await expect(
+      runStudyV2({
+        mode: 'offline-dry-run',
+        studyId: 'reg-resume-manifest',
+        outDir,
+        tasks: [task],
+        workers: [origWorker],
+        reviewer: origReviewer,
+        attemptsPerCell: 1,
+        seed: 'resume-manifest-seed',
+        totalBudgetCapUsd: 0,
+        perJobBudgetCapUsd: 0,
+        timeouts: origTimeouts,
+      }),
+    ).rejects.toThrow(/prompt_hashes/);
+
+    // Restore original manifest with earlier timestamps and verify compatible resume succeeds.
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify({
+        ...JSON.parse(origManifestJson),
+        created_at: '2025-01-01T00:00:00.000Z',
+        frozen_at: '2025-01-01T00:00:01.000Z',
+      }, null, 2)}\n`,
+      'utf8',
+    );
+    const resumed = await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-resume-manifest',
+      outDir,
+      tasks: [task],
+      workers: [origWorker],
+      reviewer: origReviewer,
+      attemptsPerCell: 1,
+      seed: 'resume-manifest-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+      timeouts: origTimeouts,
+    });
+    expect(resumed.validationErrors).toEqual([]);
+    expect(resumed.reviews).toBe(4);
+  });
 });
