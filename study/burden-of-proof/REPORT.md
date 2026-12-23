@@ -96,8 +96,10 @@ to the gate, because a gate in daily use would have nothing to confirm the case 
 Counted that way it catches 5.9 points less than the sceptical reviewer, the interval reaches -10.3, and the
 second test fails.
 
-All 11,235 first reviews came back. Of the 2,164 named cases that failed on a submission, 34 never got a second
-solution.
+All 11,235 first reviews came back. The gate passed 2,164 failing cases on to the second solution, at most three
+per review, and for 34 of them none ever came. The plan allows seven tries for a call. Every step ran four times in
+the end, so a call got up to 28. Three solutions came only after the seventh try. Without them both differences change
+by less than 0.1 points ([PROTOCOL.md](PROTOCOL.md#changes-after-the-freeze)).
 
 Every submission was reviewed three times, and its value is the mean of its three decisions. The intervals come
 from 10,000 bootstrap draws of whole tasks.
@@ -170,7 +172,8 @@ the [adjudicated labels](#labels).
 | All together | 1090 (77.5%) | 112 (8.0%) | 126 (9.0%) | 79 (5.6%) | 1407 |
 
 When wrong work gets through, the usual reason is that none of the five inputs fails. The second solution blocks few
-catches.
+catches. In 5 of the 126 refusals of work with a mistake, another named case shows the mistake, not the one that
+was confirmed.
 
 Some real cases, shortened:
 
@@ -211,11 +214,12 @@ sign accounts for 19 of the 63 refusals on my tasks that still count as mistakes
 turns 7.0 into 7 first, so it confirmed the case.
 
 One task shows what the rule changes. My text-wrapping task promises lines without newline characters and also allows
-the indent `"\n"`. No program can do both. The sceptical reviewer refused 23 of the 45 reviews of that task, and every one
-of those replies names this indent. (The records hold decisions and cases, not the wording of a verdict.) The plain
-question led to 3 refusals and the gate to 1. Where the task has no right result, there is none to name.
+the indent `"\n"`. No program can do both. The sceptical reviewer refused 23 of the
+45 reviews of that task, and every one of those replies names this indent. The plain question led to
+3 refusals and the gate to 1. Where the task has no right result, there is none to
+name.
 
-Speed plays a part too. In 13 of the 23 refusals of correct LiveCodeBench work, the program gave no result within 8
+Speed plays a part too. In 13 of the 23 refusals of correct LiveCodeBench work, the program gave no result within 7
 seconds on the reviewer's input. The hidden tests allow 10 seconds.
 
 ## Every rule
@@ -273,10 +277,12 @@ five other submissions that pass its hidden tests, of which more than half have 
 | kept by `blind` | 48 | 82 | 9 | 332 | 32 | 89 |
 | kept by `solve` | 50 | 70 | 9 | 337 | 37 | 78 |
 
-Taken together, the second solution drops 80 of 187 wrong cases and only 11 of 398 right ones. So it rarely stands in
-the way of a real mistake, and it lets 107 wrong cases pass. The same model writes the case and the solution, and it can
-misread the task twice in the same way. "Reviewer wrong" also holds cases like the Kelvin sign, where my reference
-solution is the one that errs.
+Taken together, the second solution drops 80 of 187 wrong cases and only
+11 of 398 right ones. So it rarely stands in the way of a real mistake, and
+it lets 107 wrong cases pass. The same model writes the case and the solution, and it can
+misread the task twice in the same way. For 13 of the unknown cases no second solution came,
+and the last row leaves them out. "Reviewer wrong" also holds cases like the Kelvin sign, where my reference solution
+is the one that errs.
 
 ## Cost
 
@@ -337,9 +343,10 @@ results were known, because it shows what a gate in daily use would do.
 
 The row "the code as first frozen" needs a word. Before any rate of a held-out set was read, a code review found seven
 places where the code did something else than the plan. [PROTOCOL.md](PROTOCOL.md#changes-after-the-freeze) lists them.
-They were corrected, and every case was decided again from the same answers. That changed 16 of 4,494 decisions in
-the main comparison. The row gives the result without the corrections, and there the second test fails. That code took
-a solution that never came for one that disagrees, just as the last row does.
+They were corrected, and every case was decided again. That changed 15 of 4,302 decisions in the main comparison. In
+13 of them the first code took a solution that never came for one that disagrees, just as the last row does. The other
+2 changed because their solution came only after the first count. The row gives the result without any of these changes,
+and there the second test fails.
 
 ## The targets
 
@@ -358,8 +365,9 @@ the second. The third is met only where the agents had used many tokens themselv
 Four more goals are not in the plan, so they stand apart:
 
 - At least 500 real tasks. Missed, with 349 small exercises.
-- At least 100 different natural failures. Met, with wrong work on 154 tasks. For 116 of them the text of the task settles
-  that it is wrong.
+- At least 100 different natural failures. Met if the hidden tests decide, with wrong work on 154 tasks. Missed if the
+  text of the task has to settle it as well. That holds for 70 of the 108 tasks where it was checked. It was not checked for
+  the 46 LiveCodeBench tasks.
 - At least five model families among the agents. Met, with eight. Only two models reviewed.
 - At least two repetitions by other people. Missed, there is none yet.
 
@@ -374,7 +382,7 @@ Pro. They see only the task and the input, and both have to agree with the revie
 | --- | ---: | ---: |
 | UntilProven tasks | 41 | 5 |
 | EvalPlus | 19 | 76 |
-| LiveCodeBench | 4 | 0 |
+| LiveCodeBench | 4 | not checked |
 | All together | 64 | 81 |
 
 Reviewers found a mistake in 64 of the 469 submissions that pass every hidden test. The second version of the labels
@@ -383,13 +391,14 @@ named an input for it. When the sceptical reviewer refuses work for such a mista
 still counts against the reviewer.
 
 In EvalPlus the judges could not settle 76 of the 164 wrong submissions from the text of the task. That includes 1
-they never saw, because each of its failing inputs is longer than 600 characters.
+they never saw. It differs from the reference only by rounding in numbers above 10^17, and such differences were not shown
+to them. A failing LiveCodeBench submission always counts as wrong. Nobody checked those against the text.
 
 On my own tasks the reference solutions are the weak spot. The Kelvin sign is one example. The text of `t03_lru_ttl` says that
 a lifetime "must be greater than 0", and the reference accepts `nan` (7 refusals). `t02_ledger` asks for exact arithmetic,
-and the reference rounds after 28 digits (5 refusals). `t16_ini` can be read in two ways when a line holds an indented
-`[b]`, as a section or as the rest of the value above it (16 refusals). These came up when the cases were read after the
-count. No label was changed for them.
+and the reference rounds after 28 digits (5 refusals). `t16_ini` can be read in two ways, twice. An indented `[b]` is a
+section or the rest of the value above it (7 refusals), and `[a] = b` sets a key or is a broken section header (9
+refusals). These came up when the cases were read after the count. No label was changed for them.
 
 ## Related work
 
@@ -455,9 +464,12 @@ python3 analyze.py                  # writes results/results.json and results/re
 python3 report.py                   # writes this page again, every number and table from the records
 ```
 
-`git diff` then shows whether anything changed. The open question that needs a person is whether the labels are
-right. [audit.html](audit.html) shows 20 disputed cases, one at a time, without saying who claimed what. It opens in
-a browser, sends nothing and takes about 20 minutes. To see how your own reviewer does on the same submissions, use
+`git diff` then shows whether anything changed. Three statements rest on logs that are not in this folder: the missing
+replies of GPT-OSS 20B, the wording of the verdicts on `t04_wrap`, and what the three late solutions change.
+
+The open question that needs a person is whether the labels are right. [audit.html](audit.html) shows 20 disputed
+cases, one at a time, without saying who claimed what. It opens in a browser, sends nothing and takes about 20
+minutes. To see how your own reviewer does on the same submissions, use
 [own_reviewer.py](README.md#test-your-own-reviewer).
 
 ## Sources and licences

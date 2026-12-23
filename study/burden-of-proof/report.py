@@ -17,7 +17,6 @@ import json
 import re
 import sys
 from collections import Counter
-from itertools import zip_longest
 
 import breakdown
 import readings
@@ -29,6 +28,7 @@ CAUGHT, REFUSED, EXTRA = 0.90, 0.05, 0.15  # the targets of PROTOCOL.md
 SIDES = (("P1 false rejections", "refused", "correct", "Correct work refused"), ("P2 catches", "caught", "wrong", "Wrong work caught"))
 OLD_REVIEWS = HERE / "../../benchmark/records/full/reviews"
 ENDS = ("No case fails", "Not confirmed", "Refused, and it has a mistake", "Refused, and it is right")
+INDENTED_HEADER = r'(\\n|")(\\t| )+\['  # in the text of a call: a line that starts with a blank and then a bracket
 ASSIGNED = {"claude-haiku": "codex-astra", "claude-haiku45": "codex-astra"}  # everybody else was reviewed by claude-haiku
 
 share = "{:.1%}".format
@@ -108,11 +108,22 @@ def unanswered(units: list[dict], arm: str = "hunt") -> tuple[int, int]:
     return len(cases), cases.count(False)
 
 
+def decision(rule, arms: dict) -> bool | None:
+    """What a rule decides in one attempt, None while an answer is missing."""
+    try:
+        return bool(rule(arms))
+    except KeyError:
+        return None
+
+
 def changed(units: list[dict], rules: dict) -> dict:
-    """How many decisions of the main comparison the corrections of 23 December changed (see PROTOCOL.md)."""
+    """How many decisions of the main comparison differ from those of the code as first frozen (see PROTOCOL.md), and how
+    many of them are open now because a solution never came."""
     before = {u["run"]: u for u in readings.first()}
-    pairs = [(before[u["run"]][key], values(u, rules[name])) for u in units if u["run"] in before for key, name in (("gate", GATE), ("base", BASE))]
-    return {"first_decisions": sum(len(old) for old, _ in pairs), "first_changed": sum(a != b for old, new in pairs for a, b in zip_longest(old, new))} if pairs else {}
+    known = [u for u in units if u["run"] in before and u["status"] != "timeout"]
+    pairs = [pair for u in known for key, name in (("gate", GATE), ("base", BASE)) for pair in zip(before[u["run"]][key], [decision(rules[name], arms) for arms in u["attempts"]], strict=True)]
+    moved = [now for was, now in pairs if was != now]
+    return {"first_decisions": len(pairs), "first_changed": len(moved), "first_changed_open": moved.count(None), "first_changed_late": len(moved) - moved.count(None)} if pairs else {}
 
 
 def refusals(sets: dict[str, list[dict]]) -> dict:
@@ -130,12 +141,16 @@ def refusals(sets: dict[str, list[dict]]) -> dict:
                         out[f"{arm}_{u['task']}"] += arm in arms and arms[arm]["reject"]
                 if end not in ENDS[2:]:
                     continue
-                shown = [c["got"]["state"] for c in arms["hunt"]["cases"] if c["settled"][arms["_solve"]]["agrees"]]
+                confirmed = [c for c in arms["hunt"]["cases"] if c["settled"][arms["_solve"]]["agrees"]]
                 words = "mistaken" if end == ENDS[2] else "right"
                 out.update(["refusals", f"refusals_{words}", f"{short(name)}_refusals", f"{short(name)}_refusals_{words}"])
-                out[f"{short(name)}_refusals_slow"] += set(shown) == {"timeout"}
+                out[f"{short(name)}_refusals_slow"] += {c["got"]["state"] for c in confirmed} == {"timeout"}
+                if words == "mistaken" and CONFIG["sets"][name]["source"] != "evalplus":  # there, two judges decide instead
+                    out["refusals_elsewhere"] += all(c.get("right") != "reviewer" for c in confirmed)
                 if own and words == "right":
                     out[f"right_{u['task']}"] += 1
+                    indented = any(re.search(INDENTED_HEADER, c.get("call", "")) for c in confirmed)
+                    out[f"right_{u['task']}_{'indented' if indented else 'other'}"] += 1
     return dict(out)
 
 
@@ -147,7 +162,8 @@ def objections(units: list[dict]) -> dict:
     for n, words in ((0, "right"), (1, "wrong")):
         before, after = named[n] + named[n + 3], kept[n] + kept[n + 3]
         out |= {f"objections_{words}": before, f"objections_{words}_kept": after, f"objections_{words}_dropped": before - after}
-    return out
+    first = [(c, arms) for u in units if u["status"] != "timeout" for arms in u["attempts"][:1] for c in arms.get("hunt", {"cases": []})["cases"]]
+    return out | {"objections_unanswered": sum(arms["_solve"] not in c["settled"] and "right" not in c for c, arms in first)}
 
 
 def earlier(units: list[dict]) -> dict:
@@ -191,7 +207,9 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> di
     for key, x in zip(("p1", "p2"), other[readings.UNANSWERED]):
         f |= {f"unanswered_{key}_gap": 100 * abs(x[0]), f"unanswered_{key}_low": 100 * x[1], f"unanswered_{key}_high": 100 * x[2]} if x else {}
     good, bad = by_status(pool, "pass"), by_status(pool, "fail")
-    f |= {"left_out": len(bad) - f.get("main_wrong", 0), "wrong_tasks_settled": len({u["task"] for u in bad if u["adjudicated"] != "contested"})}
+    checked = [u for u in bad if CONFIG["sets"][u["set"]]["source"] != "lcb"]  # a failing LiveCodeBench submission counts as wrong without a look at the text
+    f |= {"left_out": len(bad) - f.get("main_wrong", 0), "wrong_tasks_checked": len({u["task"] for u in checked}), "lcb_wrong_tasks": len({u["task"] for u in bad if u not in checked}),
+          "wrong_tasks_settled": len({u["task"] for u in checked if u["adjudicated"] != "contested"})}  # fmt: skip
     for name in (n for n in PLAIN if n in rules):
         key = re.sub(r"\W+", "_", name)
         f |= {f"rule_{key}_caught": mean(bad, rules[name]), f"rule_{key}_refused": mean(good, rules[name])}
@@ -282,6 +300,9 @@ def tables(r: dict, sets: dict[str, list[dict]], group: str, other: dict) -> dic
     out["targets"] = table(["Set", f"At least {CAUGHT:.0%} of the wrong work caught", f"At most {REFUSED:.0%} of the correct work refused", f"At most {EXTRA:.0%} extra tokens"], rows)
 
     rows = [[title(n), *(str(sum(u["status"] == s and u["adjudicated"] == w for u in units)) for s, w in (("pass", "defect"), ("fail", "contested")))] for n, units in everything.items()]
+    for row, n in zip(rows, everything):
+        if n != "all" and CONFIG["sets"][n]["source"] == "lcb":
+            row[2] = "not checked"
     out["labels"] = table(["Set", "Passes the hidden tests, has a mistake", "Fails them, and the text does not settle it"], rows)
     out["readings"] = readings.table(other)
     return out

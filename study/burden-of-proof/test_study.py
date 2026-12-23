@@ -441,11 +441,19 @@ class AfterTheFreeze(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(readings, "FIRST", Path(folder) / "first.jsonl"):
             self.assertEqual(report.changed(units, rules), {})
             readings.keep_first(group)
-            self.assertEqual(report.changed(units, rules), {"first_decisions": 2 * len(units), "first_changed": 0})
+            graded = sum(u["status"] != "timeout" for u in units)
+            self.assertEqual(report.changed(units, rules), {"first_decisions": 2 * graded, "first_changed": 0, "first_changed_open": 0, "first_changed_late": 0})
             found = readings.readings(["untilproven", "evalplus"]) if (analyze.RESULTS / "records-evalplus.jsonl").exists() else None
             lines = [json.loads(line) for line in readings.FIRST.read_text().splitlines()]
             lines[0]["gate"][0] = not lines[0]["gate"][0]
             readings.FIRST.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            self.assertEqual(report.changed(units, rules)["first_changed"], 1)
+            unit = next(u for u in units if u["run"] == lines[1]["run"])
+            unit["attempts"][0]["hunt"] = {"reproduced": 1, "cases": [{"settled": {}}]}  # its solution never came
+            lines[1]["gate"][0] = False
+            readings.FIRST.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            self.assertEqual({k: v for k, v in report.changed(units, rules).items() if k != "first_decisions"}, {"first_changed": 2, "first_changed_open": 1, "first_changed_late": 1})
+            unit["status"] = "timeout"  # work that is only too slow is not in the main comparison
             self.assertEqual(report.changed(units, rules)["first_changed"], 1)
         self.assertTrue(found is None or "the code as first frozen" in found)
 
@@ -479,6 +487,15 @@ class AfterTheFreeze(unittest.TestCase):
                          {"refusals": 3, "refusals_right": 2, "refusals_mistaken": 1, "untilproven_refusals": 2, "lcb_refusals": 1})  # fmt: skip
         self.assertEqual((found["untilproven_refusals_slow"], found["lcb_refusals_slow"]), (1, 1))  # only slow where every confirmed case is
         self.assertEqual([found[f"{k}_t"] for k in ("reviews", "gate", "strict", "verdict", "right")], [4, 2, 1, 0, 1])
+        self.assertEqual(found["refusals_elsewhere"], 1)  # the case that shows the mistake was not among the confirmed ones
+
+    def test_a_line_that_looks_like_an_indented_header_is_found(self):
+        calls = [r'result = parse_ini("x = 1\n  [b]\n")', r'result = parse_ini(" [t]")', r'result = parse_ini("[a]\nk=1\n\t[b]")', r'result = parse_ini("[a] = b")', r'result = parse_ini("a = 1\n[b]=2")']
+        self.assertEqual([bool(re.search(report.INDENTED_HEADER, c)) for c in calls], [True, True, True, False, False])
+
+    def test_failures_that_nobody_checked_against_the_text_are_named_so(self):
+        labels = next(part for part in (HERE / "REPORT.md").read_text().split("\n\n") if "has a mistake | Fails them" in part)
+        self.assertEqual([line.split(" | ")[2].strip(" |") for line in labels.splitlines()[4:]], ["not checked", "81"])
 
     def test_what_the_second_solution_drops_is_counted_by_who_was_right(self):
         def unit(status: str, right: str | None, agrees: bool) -> dict:
@@ -488,7 +505,9 @@ class AfterTheFreeze(unittest.TestCase):
         units = [unit("fail", "reviewer", True), unit("pass", "reviewer", False), unit("pass", "submission", True), unit("fail", "neither", False), unit("pass", None, True)]
         self.assertEqual(report.objections(units), {
             "objections_right": 2, "objections_right_kept": 1, "objections_right_dropped": 1,
-            "objections_wrong": 2, "objections_wrong_kept": 1, "objections_wrong_dropped": 1})  # fmt: skip
+            "objections_wrong": 2, "objections_wrong_kept": 1, "objections_wrong_dropped": 1, "objections_unanswered": 0})  # fmt: skip
+        units[-1]["attempts"][0]["hunt"]["cases"][0]["settled"] = {}
+        self.assertEqual(report.objections(units)["objections_unanswered"], 1)
 
     def test_the_chart_shows_the_rates_of_the_table(self):
         main = json.loads((analyze.RESULTS / "results.json").read_text())["main"][report.MAIN]
