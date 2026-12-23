@@ -411,6 +411,20 @@ class AfterTheFreeze(unittest.TestCase):
         self.assertEqual({name for name, _, _ in found["without lcb"][0]}, {"untilproven", "evalplus"})
         self.assertAlmostEqual(readings.within_sets([("a", "t", 1.0), ("b", "u", 0.0)])[1], 0.5)
 
+    def test_the_result_of_the_first_code_stays_in_the_report(self):
+        group = ["dev-untilproven", "dev-evalplus"]
+        rules, units = analyze.rules_for(analyze.CONFIG["sets"][group[0]]), [u for n in group for u in analyze.load(n)]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(readings, "FIRST", Path(folder) / "first.jsonl"):
+            self.assertEqual(report.changed(units, rules), {})
+            readings.keep_first(group)
+            self.assertEqual(report.changed(units, rules), {"first_decisions": 2 * len(units), "first_changed": 0})
+            found = readings.readings(["untilproven", "evalplus"]) if (analyze.RESULTS / "records-evalplus.jsonl").exists() else None
+            lines = [json.loads(line) for line in readings.FIRST.read_text().splitlines()]
+            lines[0]["gate"][0] = not lines[0]["gate"][0]
+            readings.FIRST.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            self.assertEqual(report.changed(units, rules)["first_changed"], 1)
+        self.assertTrue(found is None or "the code as first frozen" in found)
+
     def test_a_run_refused_before_any_review_counts_as_refused(self):
         runs = [s for s in submissions.untilproven("full") if s["task"] not in ("t08_roman", "t09_rle")]
         found = report.earlier(runs)

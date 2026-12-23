@@ -16,6 +16,7 @@ import json
 import re
 import sys
 from collections import Counter
+from itertools import zip_longest
 
 import breakdown
 import readings
@@ -106,6 +107,13 @@ def unanswered(units: list[dict], arm: str = "hunt") -> tuple[int, int]:
     return len(cases), cases.count(False)
 
 
+def changed(units: list[dict], rules: dict) -> dict:
+    """How many decisions of the main comparison the corrections of 23 December changed (see PROTOCOL.md)."""
+    before = {u["run"]: u for u in readings.first()}
+    pairs = [(before[u["run"]][key], values(u, rules[name])) for u in units if u["run"] in before for key, name in (("gate", GATE), ("base", BASE))]
+    return {"first_decisions": sum(len(old) for old, _ in pairs), "first_changed": sum(a != b for old, new in pairs for a, b in zip_longest(old, new))} if pairs else {}
+
+
 def earlier(units: list[dict]) -> dict:
     """What the gate of 25 November, where a claim needed evidence, decided about the same runs of this repository.
     A run without a review had left an unreadable evidence file, and the gate refused it before anybody looked."""
@@ -140,6 +148,7 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str) -> dict:
     f |= {f"{short(n)}_submissions": len(units) for n, units in sets.items()} | {f"{short(n)}_tasks": len({u["task"] for u in units}) for n, units in sets.items()}
 
     rules = rules_for(CONFIG["sets"][next(iter(sets))])
+    f |= changed(pool, rules)
     good, bad = by_status(pool, "pass"), by_status(pool, "fail")
     for name in (n for n in PLAIN if n in rules):
         key = re.sub(r"\W+", "_", name)
