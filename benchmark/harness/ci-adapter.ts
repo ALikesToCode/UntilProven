@@ -9,7 +9,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import type { ReceiptResult } from '../../src/services/receipts';
 import type { GateSession } from './gate';
 import { run, runIsolatedUnittest } from './lib';
@@ -71,9 +71,10 @@ export function assertNoHiddenTestAccess(context: {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (entry.name === '.git') continue;
         const full = join(dir, entry.name);
+        const rel = relative(context.checkoutDir, full);
         for (const pattern of FORBIDDEN_HIDDEN_PATTERNS) {
-          if (pattern.test(entry.name) || pattern.test(full)) {
-            throw new HiddenTestIsolationError(`Visible CI checkout contains forbidden hidden path: "${entry.name}"`);
+          if (pattern.test(entry.name) || pattern.test(rel)) {
+            throw new HiddenTestIsolationError(`Visible CI checkout contains forbidden hidden path: "${rel}"`);
           }
         }
         if (entry.isDirectory()) stack.push(full);

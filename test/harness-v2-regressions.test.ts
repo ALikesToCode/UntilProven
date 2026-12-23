@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runVisibleCi } from '../benchmark/harness/ci-adapter';
 import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
-import { Task, evaluate, loadTasks, runUnittest } from '../benchmark/harness/lib';
+import { Task, evaluate, loadTasks, run, runUnittest } from '../benchmark/harness/lib';
 import { captureWorkspacePatch, initBaseRepo } from '../benchmark/harness/patch-store';
-import { WorkerBackend, WorkerExecutionResult, runStudyV2 } from '../benchmark/harness/run-v2';
+import { WorkerBackend, WorkerExecutionResult, createOfflineMockWorker, runStudyV2 } from '../benchmark/harness/run-v2';
 import { buildAttemptUid, buildCiUid, buildLabelJoinKey, buildReviewUid } from '../benchmark/harness/schema';
 
 const tempDirs: string[] = [];
@@ -359,5 +359,54 @@ describe('UntilProven v2 security and integrity regressions', () => {
     const permCiAssisted = permLedger.getReview(buildReviewUid(attemptUid, 'ci_assisted'))!;
     expect(permCiAssisted.verdict).toBe('reject');
     expect(permCiAssisted.approved).toBe(false);
+  });
+
+  it('records a failed attempt on HiddenTestIsolationError instead of aborting the study and passes replay', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const outDir = makeTempDir('up-reg-hidden-iso-');
+    const sealedLabelsPath = join(makeTempDir('up-reg-hidden-iso-sealed-'), 'labels.jsonl');
+    const badWorker = makePatchWorker('worker-writes-hidden', (ws) => {
+      writeFileSync(join(ws, 'test_hidden.py'), 'import unittest\nclass Fake(unittest.TestCase):\n    def test_ok(self): pass\n', 'utf8');
+    });
+    const goodWorker = createOfflineMockWorker('reference');
+
+    const summary = await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-hidden-iso',
+      outDir,
+      sealedLabelsPath,
+      tasks: [task],
+      workers: [badWorker, goodWorker],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'reg-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+      gradeHidden: true,
+    });
+
+    expect(summary.attempts).toBe(2);
+    expect(summary.validationErrors).toEqual([]);
+
+    const ledger = RunLedger.open(outDir);
+    const badUid = buildAttemptUid('untilproven-bench', task.id, 'worker-writes-hidden', 'a1');
+    const goodUid = buildAttemptUid('untilproven-bench', task.id, 'offline-mock-reference', 'a1');
+
+    const badAttempt = ledger.getAttempt(badUid)!;
+    expect(badAttempt.claim_status).toBe('error');
+    expect(badAttempt.error_code).toBe('HIDDEN_TEST_ISOLATION');
+    expect(badAttempt.patch_sha256).toBeNull();
+    expect(badAttempt.patch_store_path).toBeNull();
+    for (const cond of ['accept_all', 'visible_ci_only', 'evidence_only', 'ci_assisted'] as const) {
+      expect(ledger.getReview(buildReviewUid(badUid, cond))!.approved).toBe(false);
+    }
+
+    // The subsequent worker in the same study must still run and pass cleanly.
+    expect(ledger.getReview(buildReviewUid(goodUid, 'visible_ci_only'))!.approved).toBe(true);
+    expect(ledger.getReview(buildReviewUid(goodUid, 'ci_assisted'))!.approved).toBe(true);
+
+    // Offline Python replay must validate the study (including null patch_sha256 label_join_key).
+    const replay = await run('python3', ['-B', 'benchmark/v2/replay.py', outDir, '--labels', sealedLabelsPath]);
+    expect(replay.code, `${replay.stdout}\n${replay.stderr}`).toBe(0);
   });
 });

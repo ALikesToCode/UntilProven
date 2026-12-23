@@ -106,7 +106,8 @@ def canonical_attempt_uid(repo_id: str, task_id: str, worker_model: str, attempt
 def canonical_label_join_key(
     study_id: str, attempt_uid: str, base_sha: str, patch_sha256: str | None
 ) -> str:
-    payload = f"{study_id}|{attempt_uid}|{base_sha}|{patch_sha256}"
+    patch_part = patch_sha256 if patch_sha256 is not None else "null"
+    payload = f"{study_id}|{attempt_uid}|{base_sha}|{patch_part}"
     return "sub_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
@@ -350,7 +351,7 @@ def validate_study(
             errors.append(f"{ctx}: invalid label_join_key {ljk!r}")
         else:
             expected_ljk = canonical_label_join_key(att["study_id"], att["attempt_uid"], att["base_sha"], psha)
-            if psha is not None and ljk != expected_ljk:
+            if ljk != expected_ljk:
                 errors.append(f"{ctx}: label_join_key {ljk!r} != canonical {expected_ljk!r}")
             if ljk in att_by_join:
                 errors.append(f"Duplicate attempt label_join_key: {ljk}")

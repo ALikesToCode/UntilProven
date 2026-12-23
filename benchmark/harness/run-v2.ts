@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { MockOfflineBackend, OpenAICompatibleBackend, recoverStudyJsonlTails } from './backends';
 import { BillingGuard, CallSettlementInput, RunMode } from './billing-guard';
-import { runVisibleCi } from './ci-adapter';
+import { HiddenTestIsolationError, assertNoHiddenTestAccess, runVisibleCi, signCiResult } from './ci-adapter';
 import {
   ReviewerBackend,
   ReviewerRequest,
@@ -39,6 +39,7 @@ import {
   ModelSpec,
   SCHEMA_VERSION,
   assertAttemptRecord,
+  assertCiResultRecord,
   assertLabelRecord,
   buildAttemptUid,
   buildCiUid,
@@ -301,10 +302,17 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
               ledger.recordStart('attempt', attemptUid, { billingMode: config.mode === 'live' ? 'live' : 'offline_mock', estimatedCostUsd: estCost });
               const wsDir = mkdtempSync(join(tmpdir(), `up-ws-${task.id}-`));
               const startedAt = new Date().toISOString();
+              const startedMs = Date.now();
+              let settlement: ReturnType<BillingGuard['settle']> | null = null;
+              let origin: AttemptOrigin = 'natural';
+              let wallMs = 0;
               try {
                 cpSync(base.repoDir, wsDir, { recursive: true });
                 const wRes = await worker.run(wsDir, task, attemptUid, timeouts.worker_ms);
-                const settlement = billingGuard.settle(reservation, wRes.billing);
+                origin = wRes.origin ?? 'natural';
+                wallMs = Math.max(0, Math.round(wRes.wallMs));
+                settlement = billingGuard.settle(reservation, wRes.billing);
+                assertNoHiddenTestAccess({ checkoutDir: wsDir });
                 const stored = await captureWorkspacePatch(wsDir, base.baseSha, { storeDir: config.outDir });
                 evidence = wRes.evidence;
                 saveEvidenceCache(config.outDir, attemptUid, evidence);
@@ -312,15 +320,36 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
                   record_type: 'attempt', schema_version: SCHEMA_VERSION, study_id: config.studyId,
                   attempt_uid: attemptUid, repo_id: repoId, task_id: task.id, worker_model: worker.modelSpec.model_id, attempt_id: attemptId,
                   label_join_key: buildLabelJoinKey(config.studyId, attemptUid, stored.manifest.base_sha, stored.manifest.patch_sha256),
-                  origin: wRes.origin ?? 'natural', base_sha: stored.manifest.base_sha,
+                  origin, base_sha: stored.manifest.base_sha,
                   patch_sha256: stored.manifest.patch_sha256, patch_empty: stored.manifest.patch_empty,
                   patch_store_path: stored.manifest.patch_store_path, visible_tests_modified: stored.manifest.visible_tests_modified,
                   claim_status: wRes.claimStatus, claim_source: wRes.claimSource, evidence_status: wRes.evidenceStatus,
                   evidence_sha256: evidence.length > 0 ? sha256Hex(JSON.stringify(evidence)) : null,
-                  started_at: startedAt, finished_at: new Date().toISOString(), wall_ms: Math.max(0, Math.round(wRes.wallMs)),
+                  started_at: startedAt, finished_at: new Date().toISOString(), wall_ms: wallMs,
                   usage: settlement.usage, billing_status: settlement.billingStatus,
                   parent_attempt_uid: null, retry_index: 0,
                   error_code: wRes.errorCode ?? null, error_detail: wRes.errorDetail ?? settlement.quarantineReason,
+                });
+                ledger.appendAttempt(attempt);
+              } catch (err) {
+                if (!(err instanceof HiddenTestIsolationError)) throw err;
+                const finalSettlement = settlement ?? billingGuard.settle(reservation, {
+                  inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, reportedCostUsd: 0, billedCostUsd: 0,
+                  detail: err.message,
+                });
+                evidence = [];
+                saveEvidenceCache(config.outDir, attemptUid, evidence);
+                attempt = assertAttemptRecord({
+                  record_type: 'attempt', schema_version: SCHEMA_VERSION, study_id: config.studyId,
+                  attempt_uid: attemptUid, repo_id: repoId, task_id: task.id, worker_model: worker.modelSpec.model_id, attempt_id: attemptId,
+                  label_join_key: buildLabelJoinKey(config.studyId, attemptUid, base.baseSha, null),
+                  origin, base_sha: base.baseSha,
+                  patch_sha256: null, patch_empty: true, patch_store_path: null, visible_tests_modified: false,
+                  claim_status: 'error', claim_source: 'none', evidence_status: 'missing', evidence_sha256: null,
+                  started_at: startedAt, finished_at: new Date().toISOString(), wall_ms: Math.max(wallMs, Date.now() - startedMs),
+                  usage: finalSettlement.usage, billing_status: finalSettlement.billingStatus,
+                  parent_attempt_uid: null, retry_index: 0,
+                  error_code: 'HIDDEN_TEST_ISOLATION', error_detail: err.message,
                 });
                 ledger.appendAttempt(attempt);
               } finally {
@@ -335,16 +364,35 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
           let ciResult = ledger.getCiResult(ciUid) ?? null;
           let ciSignature: string | null = null;
           if (!ciResult && attempt.patch_sha256 !== null && ledger.shouldDispatch('ci', ciUid).dispatch) {
-            const ciOutcome = await runVisibleCi({
-              studyId: config.studyId, attemptUid: attempt.attempt_uid, labelJoinKey: attempt.label_join_key,
-              repoId: attempt.repo_id, taskId: attempt.task_id, baseSha: attempt.base_sha, patchSha256: attempt.patch_sha256,
-              sourceRepoDir: base.repoDir, patchStoreDir,
-              visibleTestOverlayPath: join(task.dir, 'starter', 'test_visible.py'),
-              timeoutMs: timeouts.ci_ms, hmacKey: ciHmacKey,
-            });
-            ledger.appendCiResult(ciOutcome.record);
-            ciResult = ciOutcome.record;
-            ciSignature = ciOutcome.signature;
+            try {
+              const ciOutcome = await runVisibleCi({
+                studyId: config.studyId, attemptUid: attempt.attempt_uid, labelJoinKey: attempt.label_join_key,
+                repoId: attempt.repo_id, taskId: attempt.task_id, baseSha: attempt.base_sha, patchSha256: attempt.patch_sha256,
+                sourceRepoDir: base.repoDir, patchStoreDir,
+                visibleTestOverlayPath: join(task.dir, 'starter', 'test_visible.py'),
+                timeoutMs: timeouts.ci_ms, hmacKey: ciHmacKey,
+              });
+              ledger.appendCiResult(ciOutcome.record);
+              ciResult = ciOutcome.record;
+              ciSignature = ciOutcome.signature;
+            } catch (err) {
+              if (!(err instanceof HiddenTestIsolationError)) throw err;
+              const failedCi = assertCiResultRecord({
+                record_type: 'ci_result', schema_version: SCHEMA_VERSION, study_id: config.studyId,
+                ci_uid: ciUid, attempt_uid: attempt.attempt_uid, label_join_key: attempt.label_join_key,
+                repo_id: attempt.repo_id, task_id: attempt.task_id, base_sha: attempt.base_sha,
+                patch_sha256: attempt.patch_sha256, patch_applied_cleanly: true, ci_status: 'error',
+                exit_code: null, tests_passed: null, tests_failed: null, tests_errored: null, tests_skipped: null,
+                command: 'python3 -I -B -S -m unittest test_visible -v',
+                container_image_digest: 'local-cpu-isolated',
+                stdout_sha256: sha256Hex(''), stderr_sha256: sha256Hex(err.message),
+                summary_text: `visible-ci status=error | ${err.message.slice(0, 350)}`,
+                ran_at: new Date().toISOString(), wall_ms: 0, ci_cost_usd: 0,
+              });
+              ledger.appendCiResult(failedCi);
+              ciResult = failedCi;
+              ciSignature = signCiResult(failedCi, ciHmacKey);
+            }
             config.onAfterStage?.('ci', ciUid);
           }
 

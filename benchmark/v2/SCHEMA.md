@@ -36,7 +36,7 @@ A v2 study directory contains five append-only / sealed artifacts plus an immuta
   (Each component matches `^[A-Za-z0-9._-]+$` with no `"__"` substring; uniqueness is enforced on both the tuple `(repo_id, task_id, worker_model, attempt_id)` and `attempt_uid`.)
 - `review_uid`: `"{attempt_uid}__{condition}"`
   (Enforces unique `(task_id, repo_id, worker_model, attempt_id, condition)`.)
-- `label_join_key`: `"sub_" + sha256(f"{study_id}|{attempt_uid}|{base_sha}|{patch_sha256}")[:24]`
+- `label_join_key`: `"sub_" + sha256(f"{study_id}|{attempt_uid}|{base_sha}|{patch_sha256_or_null}")[:24]`, using literal `"null"` when `patch_sha256` is `null`
   (Opaque join key shared across `attempts.jsonl`, `ci_results.jsonl`, `reviews.jsonl`, and `labels.jsonl`; reveals no ground-truth label and no condition outcome. On join, C2 verifies `(label_join_key, base_sha, patch_sha256)` all match.)
 
 ---

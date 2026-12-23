@@ -359,6 +359,72 @@ class AnalysisPipelineTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("Mode contamination", err.getvalue())
 
+    def test_null_patch_sha256_label_join_key_uses_null_matching_schema_ts(self) -> None:
+        study_id = "null_key_study"
+        att_uid = canonical_attempt_uid("repo_a", "t1", "worker_x", "a1")
+        base_sha = "a" * 40
+        expected_null_key = "sub_" + hashlib.sha256(
+            f"{study_id}|{att_uid}|{base_sha}|null".encode("utf-8")
+        ).hexdigest()[:24]
+        legacy_none_key = "sub_" + hashlib.sha256(
+            f"{study_id}|{att_uid}|{base_sha}|None".encode("utf-8")
+        ).hexdigest()[:24]
+        self.assertEqual(canonical_label_join_key(study_id, att_uid, base_sha, None), expected_null_key)
+        self.assertNotEqual(expected_null_key, legacy_none_key)
+
+        # Validation accepts null patch_sha256 with the 'null' join key and rejects a mismatched key.
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "run"
+            shutil.copytree(HAND_CHECK_DIR, dst)
+            atts = rs.load_jsonl(dst / "attempts.jsonl")
+            cis = rs.load_jsonl(dst / "ci_results.jsonl")
+            revs = rs.load_jsonl(dst / "reviews.jsonl")
+            lbls = rs.load_jsonl(dst / "sealed" / "labels.jsonl")
+
+            # Convert the declined last attempt (a2 on t4_sql) into an infra-error null-patch attempt
+            target = atts[-1]
+            old_key = target["label_join_key"]
+            new_key = canonical_label_join_key(target["study_id"], target["attempt_uid"], target["base_sha"], None)
+            target["patch_sha256"] = None
+            target["patch_empty"] = True
+            target["patch_store_path"] = None
+            target["claim_status"] = "error"
+            target["label_join_key"] = new_key
+            cis = [c for c in cis if c["attempt_uid"] != target["attempt_uid"]]
+            for r in revs:
+                if r["attempt_uid"] == target["attempt_uid"]:
+                    r["patch_sha256"] = None
+                    r["label_join_key"] = new_key
+                    r["ci_uid"] = None
+                    r["verdict"] = "missing"
+                    r["approved"] = False
+                    r["escalated"] = True
+            for l in lbls:
+                if l["label_join_key"] == old_key:
+                    l["patch_sha256"] = None
+                    l["label_join_key"] = new_key
+                    l["hidden_test_status"] = "error"
+                    l["frozen_label"] = "incorrect"
+                    l["sensitivity_label"] = "incorrect"
+
+            _write_jsonl(dst / "attempts.jsonl", atts)
+            _write_jsonl(dst / "ci_results.jsonl", cis)
+            _write_jsonl(dst / "reviews.jsonl", revs)
+            _write_jsonl(dst / "sealed" / "labels.jsonl", lbls)
+
+            ok_report = analysis.run_blinded_check(dst)
+            self.assertTrue(ok_report["validation"]["ok"], ok_report["validation"]["errors"])
+
+            # Now corrupt the null-patch attempt's join key to the mismatched 'None' hash -> must fail!
+            bad_none_key = "sub_" + hashlib.sha256(
+                f"{target['study_id']}|{target['attempt_uid']}|{target['base_sha']}|None".encode("utf-8")
+            ).hexdigest()[:24]
+            target["label_join_key"] = bad_none_key
+            _write_jsonl(dst / "attempts.jsonl", atts)
+            bad_report = analysis.run_blinded_check(dst)
+            self.assertFalse(bad_report["validation"]["ok"])
+            self.assertTrue(any("label_join_key" in e for e in bad_report["validation"]["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()
