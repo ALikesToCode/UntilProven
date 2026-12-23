@@ -189,9 +189,10 @@ export class RunLedger {
       else if (ev.state === 'completed') inFlight.delete(key);
       else if (ev.state === 'quarantined') {
         inFlight.delete(key);
+        const prev = this.quarantined.get(key);
         this.quarantined.set(key, {
           reason: ev.reason ?? 'explicitly quarantined in ledger',
-          exposureUsd: ev.estimated_cost_usd,
+          exposureUsd: Math.max(prev?.exposureUsd ?? 0, ev.estimated_cost_usd),
         });
       }
     }
@@ -263,7 +264,7 @@ export class RunLedger {
     });
   }
 
-  appendAttempt(record: AttemptRecord): void {
+  appendAttempt(record: AttemptRecord, options?: { quarantineExposureUsd?: number }): void {
     const valid = assertAttemptRecord(record);
     if (this.manifest && valid.study_id !== this.manifest.study_id) {
       throw new LedgerIntegrityError(`Attempt study_id "${valid.study_id}" does not match manifest "${this.manifest.study_id}"`);
@@ -277,12 +278,18 @@ export class RunLedger {
     this.attemptTuples.add(tuple);
     const billingMode: BillingMode = valid.billing_status === 'offline_mock' ? 'offline_mock' : 'live';
     if (valid.billing_status === 'uncertain_quarantined') {
+      const exposureUsd = Math.max(
+        options?.quarantineExposureUsd ?? 0,
+        this.latestStartedEstimate('attempt', valid.attempt_uid),
+        valid.usage.reported_cost_usd ?? 0,
+        valid.usage.billed_cost_usd ?? 0,
+      );
       this.recordQuarantine(
         'attempt',
         valid.attempt_uid,
         billingMode,
         valid.error_detail ?? 'uncertain billing on attempt',
-        valid.usage.reported_cost_usd ?? 0,
+        exposureUsd,
       );
     } else {
       this.appendEvent({
@@ -322,7 +329,7 @@ export class RunLedger {
     });
   }
 
-  appendReview(record: ReviewRecord): void {
+  appendReview(record: ReviewRecord, options?: { quarantineExposureUsd?: number }): void {
     const valid = assertReviewRecord(record);
     const tuple = this.reviewTupleKey(valid);
     if (this.reviews.has(valid.review_uid) || this.reviewTuples.has(tuple)) {
@@ -341,12 +348,18 @@ export class RunLedger {
     this.reviewTuples.add(tuple);
     const billingMode: BillingMode = valid.billing_status === 'offline_mock' ? 'offline_mock' : 'live';
     if (valid.billing_status === 'uncertain_quarantined') {
+      const exposureUsd = Math.max(
+        options?.quarantineExposureUsd ?? 0,
+        this.latestStartedEstimate('review', valid.review_uid),
+        valid.usage.reported_cost_usd ?? 0,
+        valid.usage.billed_cost_usd ?? 0,
+      );
       this.recordQuarantine(
         'review',
         valid.review_uid,
         billingMode,
         valid.error_detail ?? 'uncertain billing on review',
-        valid.usage.reported_cost_usd ?? 0,
+        exposureUsd,
       );
     } else {
       this.appendEvent({
@@ -425,6 +438,16 @@ export class RunLedger {
       labels: options?.labels,
       allowUnlockedLabels: options?.allowUnlockedLabels,
     });
+  }
+
+  private latestStartedEstimate(stage: LedgerStage, uid: string): number {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const ev = this.events[i]!;
+      if (ev.stage === stage && ev.uid === uid && ev.state === 'started') {
+        return Math.max(0, ev.estimated_cost_usd);
+      }
+    }
+    return 0;
   }
 
   private appendEvent(event: LedgerEvent): void {

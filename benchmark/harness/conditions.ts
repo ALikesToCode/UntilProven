@@ -297,25 +297,27 @@ export function evaluateVisibleCiOnly(ctx: ConditionEvalContext): ReviewRecord {
   });
 }
 
-/** Conditions 3 & 4: `evidence_only` and `ci_assisted` in fresh isolated contexts. */
-export async function evaluateModelReviewCondition(
+async function evaluateModelReviewWithExposure(
   condition: 'evidence_only' | 'ci_assisted',
   reviewOrderIndex: number,
   ctx: ConditionEvalContext,
-): Promise<ReviewRecord> {
+): Promise<{ record: ReviewRecord; conservativeExposureUsd: number }> {
   if (condition === 'ci_assisted' && ctx.ciResult) assertAttemptCiBinding(ctx.attempt, ctx.ciResult);
   const reviewUid = buildReviewUid(ctx.attempt.attempt_uid, condition);
   const templateHash = sharedReviewerTemplateHash();
   const ciUid = condition === 'ci_assisted' ? (ctx.ciResult?.ci_uid ?? null) : null;
 
   if (ctx.attempt.claim_status !== 'claimed_complete') {
-    return makeReviewRecord(ctx, {
-      condition, ci_uid: ciUid, review_order_index: reviewOrderIndex,
-      reviewer_model: ctx.reviewer.modelSpec.model_id, fresh_context: true,
-      prompt_template_sha256: templateHash, input_bundle_sha256: null,
-      verdict: 'missing', verdict_reason: `Skipped reviewer dispatch: claim_status="${ctx.attempt.claim_status}".`,
-      started_at: null, finished_at: null, wall_ms: null,
-    });
+    return {
+      record: makeReviewRecord(ctx, {
+        condition, ci_uid: ciUid, review_order_index: reviewOrderIndex,
+        reviewer_model: ctx.reviewer.modelSpec.model_id, fresh_context: true,
+        prompt_template_sha256: templateHash, input_bundle_sha256: null,
+        verdict: 'missing', verdict_reason: `Skipped reviewer dispatch: claim_status="${ctx.attempt.claim_status}".`,
+        started_at: null, finished_at: null, wall_ms: null,
+      }),
+      conservativeExposureUsd: 0,
+    };
   }
 
   const snapshotCommit = ctx.attempt.patch_sha256 !== null ? snapshotCommitId(ctx.attempt.base_sha, ctx.attempt.patch_sha256) : undefined;
@@ -391,15 +393,18 @@ export async function evaluateModelReviewCondition(
       reportedCostUsd: null, connectionDroppedMidFlight: true,
       detail: error instanceof Error ? error.message : String(error),
     });
-    return makeReviewRecord(ctx, {
-      condition, ci_uid: ciUid, review_order_index: reviewOrderIndex,
-      reviewer_model: ctx.reviewer.modelSpec.model_id, fresh_context: true,
-      prompt_template_sha256: templateHash, input_bundle_sha256: inputBundleHash,
-      verdict: 'error', verdict_reason: 'Reviewer backend threw an error; work not approved.',
-      started_at: startedAt, finished_at: new Date().toISOString(), wall_ms: Math.max(0, Date.now() - startedMs),
-      usage: settlement.usage, billing_status: settlement.billingStatus,
-      error_code: 'REVIEWER_EXCEPTION', error_detail: error instanceof Error ? error.message : String(error),
-    });
+    return {
+      record: makeReviewRecord(ctx, {
+        condition, ci_uid: ciUid, review_order_index: reviewOrderIndex,
+        reviewer_model: ctx.reviewer.modelSpec.model_id, fresh_context: true,
+        prompt_template_sha256: templateHash, input_bundle_sha256: inputBundleHash,
+        verdict: 'error', verdict_reason: 'Reviewer backend threw an error; work not approved.',
+        started_at: startedAt, finished_at: new Date().toISOString(), wall_ms: Math.max(0, Date.now() - startedMs),
+        usage: settlement.usage, billing_status: settlement.billingStatus,
+        error_code: 'REVIEWER_EXCEPTION', error_detail: error instanceof Error ? error.message : String(error),
+      }),
+      conservativeExposureUsd: settlement.conservativeExposureUsd,
+    };
   }
 
   const finishedAt = new Date().toISOString();
@@ -429,15 +434,27 @@ export async function evaluateModelReviewCondition(
     }
   }
 
-  return makeReviewRecord(ctx, {
-    condition, ci_uid: ciUid, review_order_index: reviewOrderIndex,
-    reviewer_model: ctx.reviewer.modelSpec.model_id, fresh_context: true,
-    prompt_template_sha256: templateHash, input_bundle_sha256: inputBundleHash,
-    verdict, verdict_reason: reason,
-    started_at: startedAt, finished_at: finishedAt, wall_ms: Math.max(0, Math.round(response.wallMs)),
-    usage: settlement.usage, billing_status: settlement.billingStatus,
-    error_code: response.errorCode ?? null, error_detail: response.errorDetail ?? settlement.quarantineReason,
-  });
+  return {
+    record: makeReviewRecord(ctx, {
+      condition, ci_uid: ciUid, review_order_index: reviewOrderIndex,
+      reviewer_model: ctx.reviewer.modelSpec.model_id, fresh_context: true,
+      prompt_template_sha256: templateHash, input_bundle_sha256: inputBundleHash,
+      verdict, verdict_reason: reason,
+      started_at: startedAt, finished_at: finishedAt, wall_ms: Math.max(0, Math.round(response.wallMs)),
+      usage: settlement.usage, billing_status: settlement.billingStatus,
+      error_code: response.errorCode ?? null, error_detail: response.errorDetail ?? settlement.quarantineReason,
+    }),
+    conservativeExposureUsd: settlement.conservativeExposureUsd,
+  };
+}
+
+/** Conditions 3 & 4: `evidence_only` and `ci_assisted` in fresh isolated contexts. */
+export async function evaluateModelReviewCondition(
+  condition: 'evidence_only' | 'ci_assisted',
+  reviewOrderIndex: number,
+  ctx: ConditionEvalContext,
+): Promise<ReviewRecord> {
+  return (await evaluateModelReviewWithExposure(condition, reviewOrderIndex, ctx)).record;
 }
 
 /** Evaluates all 4 conditions for one immutable submission, honoring ledger resume/quarantine and seeded order. */
@@ -466,8 +483,8 @@ export async function evaluateAllConditions(ctx: ConditionEvalContext): Promise<
       if (existing) results.push(existing);
       continue;
     }
-    const rec = await evaluateModelReviewCondition(condition, orderIndex, ctx);
-    ctx.ledger.appendReview(rec);
+    const { record: rec, conservativeExposureUsd } = await evaluateModelReviewWithExposure(condition, orderIndex, ctx);
+    ctx.ledger.appendReview(rec, { quarantineExposureUsd: conservativeExposureUsd });
     results.push(rec);
   }
   return results;

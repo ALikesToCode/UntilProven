@@ -331,7 +331,7 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
                   parent_attempt_uid: null, retry_index: 0,
                   error_code: wRes.errorCode ?? null, error_detail: wRes.errorDetail ?? settlement.quarantineReason,
                 });
-                ledger.appendAttempt(attempt);
+                ledger.appendAttempt(attempt, { quarantineExposureUsd: settlement.conservativeExposureUsd });
               } catch (err) {
                 if (!(err instanceof HiddenTestIsolationError)) throw err;
                 const finalSettlement = settlement ?? billingGuard.settle(reservation, {
@@ -352,7 +352,7 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
                   parent_attempt_uid: null, retry_index: 0,
                   error_code: 'HIDDEN_TEST_ISOLATION', error_detail: err.message,
                 });
-                ledger.appendAttempt(attempt);
+                ledger.appendAttempt(attempt, { quarantineExposureUsd: finalSettlement.conservativeExposureUsd });
               } finally {
                 rmSync(wsDir, { recursive: true, force: true });
               }

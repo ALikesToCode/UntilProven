@@ -69,6 +69,7 @@ export interface SettlementResult {
   usage: UsageObject;
   quarantined: boolean;
   quarantineReason: string | null;
+  conservativeExposureUsd: number;
 }
 
 export interface BudgetSnapshot {
@@ -205,6 +206,7 @@ export class BillingGuard {
         },
         quarantined: false,
         quarantineReason: null,
+        conservativeExposureUsd: 0,
       };
     }
 
@@ -233,6 +235,7 @@ export class BillingGuard {
         },
         quarantined: true,
         quarantineReason: reason,
+        conservativeExposureUsd: exposure,
       };
     }
 
@@ -250,6 +253,7 @@ export class BillingGuard {
       },
       quarantined: false,
       quarantineReason: null,
+      conservativeExposureUsd: 0,
     };
   }
 

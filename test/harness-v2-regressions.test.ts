@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { MockOfflineBackend, OpenAICompatibleBackend } from '../benchmark/harness/backends';
+import { BillingGuard } from '../benchmark/harness/billing-guard';
 import { runVisibleCi } from '../benchmark/harness/ci-adapter';
 import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
@@ -523,5 +525,95 @@ describe('UntilProven v2 security and integrity regressions', () => {
     expect(revRes.code).not.toBe(0);
     expect(revRes.stderr).toMatch(/pause threshold/i);
     expect(srvRev.getRequestCount()).toBe(1);
+  });
+
+  it('preserves conservative quarantine exposure across restarts for both attempts and reviews', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+
+    // 1. Worker HTTP 503 with $0.25 reservation -> reopening study must still report $0.25 exposure.
+    const srv503 = await startLocalMockServer((_req, _body, res) => {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'service unavailable' }));
+    });
+    const attemptDir = makeTempDir('up-reg-qexp-att-');
+    const runAttemptStudy = () => {
+      const guard = new BillingGuard({ mode: 'live', totalBudgetCapUsd: 5.0, perJobBudgetCapUsd: 1.0 });
+      const worker = new OpenAICompatibleBackend({
+        kind: 'paid_openai_compatible',
+        baseUrl: srv503.baseUrl,
+        apiKey: 'sk-local-test',
+        modelId: 'paid-503-worker',
+        pinnedVersion: 'sim-1.0',
+        billingGuard: guard,
+        estimatedMaxCostUsd: 0.25,
+        pricing: { inputPer1MTokensUsd: 2.0, outputPer1MTokensUsd: 8.0 },
+        billingOwnership: 'runner_managed',
+      });
+      return runStudyV2({
+        mode: 'live',
+        studyId: 'reg-qexp-attempt',
+        outDir: attemptDir,
+        tasks: [task],
+        workers: [worker],
+        reviewer: new MockOfflineBackend({ reviewerModelId: 'sim-rev' }),
+        attemptsPerCell: 1,
+        seed: 'qexp-seed',
+        totalBudgetCapUsd: 5.0,
+        perJobBudgetCapUsd: 1.0,
+        estimatedWorkerCostUsd: 0.25,
+        estimatedReviewCostUsd: 0.1,
+      });
+    };
+
+    const attRun1 = await runAttemptStudy();
+    expect(attRun1.budget.quarantinedExposureUsd).toBeCloseTo(0.25, 6);
+    const attRun2 = await runAttemptStudy();
+    expect(attRun2.budget.quarantinedExposureUsd).toBeCloseTo(0.25, 6);
+
+    // 2. Reviewer HTTP 503 with $0.15 reservation per condition -> reopening study must still report $0.30 exposure.
+    const reviewDir = makeTempDir('up-reg-qexp-rev-');
+    const okWorker: WorkerBackend = {
+      modelSpec: { model_id: 'live-ok-worker', provider: 'sim', pinned_version: '1.0' },
+      async run(ws, t) {
+        const inner = await createOfflineMockWorker('reference').run(ws, t, 'ignored', 10_000);
+        return {
+          ...inner,
+          billing: { inputTokens: 100, outputTokens: 50, cachedInputTokens: 0, reportedCostUsd: 0.01, billedCostUsd: 0.01 },
+        };
+      },
+    };
+    const runReviewStudy = () => {
+      const guard = new BillingGuard({ mode: 'live', totalBudgetCapUsd: 5.0, perJobBudgetCapUsd: 1.0 });
+      const reviewer = new OpenAICompatibleBackend({
+        kind: 'paid_openai_compatible',
+        baseUrl: srv503.baseUrl,
+        apiKey: 'sk-local-test',
+        modelId: 'paid-503-reviewer',
+        pinnedVersion: 'sim-1.0',
+        billingGuard: guard,
+        estimatedMaxCostUsd: 0.15,
+        pricing: { inputPer1MTokensUsd: 2.0, outputPer1MTokensUsd: 8.0 },
+        billingOwnership: 'runner_managed',
+      });
+      return runStudyV2({
+        mode: 'live',
+        studyId: 'reg-qexp-review',
+        outDir: reviewDir,
+        tasks: [task],
+        workers: [okWorker],
+        reviewer,
+        attemptsPerCell: 1,
+        seed: 'qexp-rev-seed',
+        totalBudgetCapUsd: 5.0,
+        perJobBudgetCapUsd: 1.0,
+        estimatedWorkerCostUsd: 0.1,
+        estimatedReviewCostUsd: 0.15,
+      });
+    };
+
+    const revRun1 = await runReviewStudy();
+    expect(revRun1.budget.quarantinedExposureUsd).toBeCloseTo(0.3, 6);
+    const revRun2 = await runReviewStudy();
+    expect(revRun2.budget.quarantinedExposureUsd).toBeCloseTo(0.3, 6);
   });
 });
