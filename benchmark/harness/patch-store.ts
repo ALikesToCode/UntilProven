@@ -330,6 +330,28 @@ export function loadAndVerifyPatch(storeDir: string, expectedBaseSha: string, ex
   return { manifest: parsed, unified_diff: unifiedDiff };
 }
 
+/**
+ * Verifies a stored patch blob and manifest in `sourceStoreDir`, then copies both
+ * immutably into `destStoreDir` with exact SHA-256 verification.
+ */
+export function copyVerifiedPatch(
+  sourceStoreDir: string,
+  destStoreDir: string,
+  expectedBaseSha: string,
+  expectedPatchSha256: string,
+): StoredPatch {
+  const stored = loadAndVerifyPatch(sourceStoreDir, expectedBaseSha, expectedPatchSha256);
+  const srcManifestPath = patchManifestPath(sourceStoreDir, expectedBaseSha, expectedPatchSha256);
+  const manifestJson = readFileSync(srcManifestPath, 'utf8');
+  writeImmutableFile(patchBlobPath(destStoreDir, expectedPatchSha256), stored.unified_diff, expectedPatchSha256);
+  writeImmutableFile(
+    patchManifestPath(destStoreDir, expectedBaseSha, expectedPatchSha256),
+    manifestJson,
+    sha256Hex(manifestJson),
+  );
+  return stored;
+}
+
 export interface MaterializeResult {
   appliedCleanly: boolean;
   baseSha: string;

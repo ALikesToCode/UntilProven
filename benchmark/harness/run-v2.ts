@@ -23,7 +23,7 @@ import {
 import type { EvidenceInput } from './gate';
 import { RunLedger } from './ledger';
 import { REPO_DIR, Task, extractJson, loadTasks, parseArgs, runIsolatedUnittest } from './lib';
-import { applyPatchToCleanCheckout, captureWorkspacePatch, initBaseRepo } from './patch-store';
+import { applyPatchToCleanCheckout, captureWorkspacePatch, copyVerifiedPatch, initBaseRepo } from './patch-store';
 import { agentPrompt } from './prompts';
 import {
   AttemptOrigin,
@@ -272,7 +272,7 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
     ledger.writeManifest(manifest);
 
     const replayLedger = config.mode === 'replay' && config.replayFromDir ? RunLedger.open(config.replayFromDir) : null;
-    const patchStoreDir = config.mode === 'replay' && config.replayFromDir ? config.replayFromDir : config.outDir;
+    const patchStoreDir = config.outDir;
 
     for (const task of config.tasks) {
       const base = baseRepoMap.get(task.id)!;
@@ -290,6 +290,9 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
             if (replayLedger) {
               const src = replayLedger.getAttempt(attemptUid);
               if (!src) continue;
+              if (src.patch_sha256 !== null) {
+                copyVerifiedPatch(config.replayFromDir!, config.outDir, src.base_sha, src.patch_sha256);
+              }
               attempt = assertAttemptRecord({
                 ...src, study_id: config.studyId, billing_status: 'offline_mock',
                 label_join_key: buildLabelJoinKey(config.studyId, attemptUid, src.base_sha, src.patch_sha256),

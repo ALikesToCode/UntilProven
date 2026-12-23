@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { runVisibleCi } from '../benchmark/harness/ci-adapter';
 import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
 import { RunLedger } from '../benchmark/harness/ledger';
 import { REPO_DIR, Task, evaluate, loadTasks, run, runUnittest } from '../benchmark/harness/lib';
-import { captureWorkspacePatch, initBaseRepo } from '../benchmark/harness/patch-store';
+import { captureWorkspacePatch, initBaseRepo, patchManifestPath } from '../benchmark/harness/patch-store';
 import { WorkerBackend, WorkerExecutionResult, createOfflineMockWorker, runStudyV2 } from '../benchmark/harness/run-v2';
 import { buildAttemptUid, buildCiUid, buildLabelJoinKey, buildReviewUid } from '../benchmark/harness/schema';
 
@@ -615,5 +615,55 @@ describe('UntilProven v2 security and integrity regressions', () => {
     expect(revRun1.budget.quarantinedExposureUsd).toBeCloseTo(0.3, 6);
     const revRun2 = await runReviewStudy();
     expect(revRun2.budget.quarantinedExposureUsd).toBeCloseTo(0.3, 6);
+  });
+
+  it('copies verified patch blobs and manifests into replay output so benchmark/v2/replay.py passes', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const sourceDir = makeTempDir('up-reg-replay-src-');
+    const replayDir = makeTempDir('up-reg-replay-out-');
+    const replayLabelsPath = join(makeTempDir('up-reg-replay-labels-'), 'labels.jsonl');
+
+    const srcSummary = await runStudyV2({
+      mode: 'offline-dry-run',
+      studyId: 'reg-replay-src',
+      outDir: sourceDir,
+      tasks: [task],
+      workers: [createOfflineMockWorker('reference'), createOfflineMockWorker('fabricated')],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'replay-copy-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+    });
+    expect(srcSummary.validationErrors).toEqual([]);
+
+    const replaySummary = await runStudyV2({
+      mode: 'replay',
+      studyId: 'reg-replay-out',
+      outDir: replayDir,
+      sealedLabelsPath: replayLabelsPath,
+      tasks: [task],
+      workers: [createOfflineMockWorker('reference'), createOfflineMockWorker('fabricated')],
+      reviewer: createOfflineMockReviewer(),
+      attemptsPerCell: 1,
+      seed: 'replay-copy-seed',
+      totalBudgetCapUsd: 0,
+      perJobBudgetCapUsd: 0,
+      gradeHidden: true,
+      lockLabels: true,
+      replayFromDir: sourceDir,
+    });
+    expect(replaySummary.validationErrors).toEqual([]);
+
+    const replayLedger = RunLedger.open(replayDir);
+    for (const att of replayLedger.listAttempts()) {
+      expect(att.patch_sha256).not.toBeNull();
+      expect(att.patch_store_path).not.toBeNull();
+      expect(existsSync(join(replayDir, att.patch_store_path!))).toBe(true);
+      expect(existsSync(patchManifestPath(replayDir, att.base_sha, att.patch_sha256!))).toBe(true);
+    }
+
+    const replayCheck = await run('python3', ['-B', 'benchmark/v2/replay.py', replayDir, '--labels', replayLabelsPath]);
+    expect(replayCheck.code, `${replayCheck.stdout}\n${replayCheck.stderr}`).toBe(0);
   });
 });
