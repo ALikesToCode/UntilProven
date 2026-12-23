@@ -1,7 +1,7 @@
 """Grade one submission with EvalPlus's own check on every hidden input, and list the shortest inputs that fail.
 
 pass      every input is right
-fail      at least one input gives a wrong result or an error
+fail      at least one input gives a wrong result or an error. A program that does not load, or lacks the function, fails on all
 timeout   the only trouble is time: single inputs that take too long, or a run that ends before all are graded
 """
 
@@ -30,6 +30,8 @@ status, details = untrusted_check(
     fast_check=False, min_time_limit=payload.get("min_time", 5.0), gt_time_limit_factor=10.0,
 )  # fmt: skip
 bad = [i for i, ok in enumerate(details) if not ok]  # `details` ends where the run ended
+if status == "fail" and not len(details):  # it failed before the first input, and a run that was too slow has another status
+    bad = list(range(len(inputs)))
 
 
 class Timeout(BaseException):

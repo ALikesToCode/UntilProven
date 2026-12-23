@@ -194,9 +194,27 @@ holds the expected output, and a case that uses the input. No number changes. I 
 without the three late solutions, and both differences stay within 0.1 points.
 
 **24 December 2026, after the results were read.** An automated review of the pull request compared the code with this
-plan once more.
+plan once more. The first two points change results. The other two touch no run.
 
-1. When a run was killed while it wrote an answer, the next answer joined the torn line and was lost too (`calls.py`).
+1. A program that does not load, or lacks the function its task asks for, was labelled "only too slow"
+   (`inside/label.py`). It gives an error on every hidden test, so by this plan it is wrong work.
+2. A case against such a program counted as a case whose own code is broken, so no named case could reject it
+   (`inside/probe.py`, `submissions.py`, `review.py`, `referee.py`). Now the case is reproduced, and a second source has to
+   confirm it like any other.
+3. When a run was killed while it wrote an answer, the next answer joined the torn line and was lost too (`calls.py`).
    No file with stored answers has such a line.
-2. A Claude model as a worker got only the first message of its conversation (`calls.py`). No worker of this study was a
+4. A Claude model as a worker got only the first message of its conversation (`calls.py`). No worker of this study was a
    Claude model, and a review is a single message.
+
+Points 1 and 2 concern four submissions of `evalplus`, all by Mistral Small 3.2 and all ended with DONE. In
+`humaneval-4`, `humaneval-78` and `humaneval-138` the worker wrote its line `STATUS: DONE` into the code. In `mbpp-273` it
+renamed the function. `humaneval-138` is also in `glm-evalplus`. `freeze.json` holds the old and the new labels
+(`study.py relabel`). I knew the results when I made this correction. Point 1 counts against the gate and point 2 for it,
+so the report shows the main comparison with both, with only the first, and with neither.
+
+Two checks say that nothing else is affected. Every named case of every set ran again with the new code, and apart from
+these four programs the outcomes are the stored ones. Two programs that need about six seconds ran out of time while the
+machine was busy, and gave the stored outcome when they ran alone. And the other 28 programs labelled "only too slow" ran
+on every hidden test, also on those the grader had skipped. None gave a wrong result or an error.
+
+Programs that read standard input had 7 seconds for a case and not 8, since the first freeze (`inside/probe.py`).

@@ -17,8 +17,8 @@ from review import probe
 
 
 def as_claim(got: dict) -> str | None:
-    """The submission's outcome as a claim. No result within the time is nothing that another solution could give."""
-    if got["state"] == "timeout":
+    """The submission's outcome as a claim. No result in time, or none at all, is nothing that another solution could give."""
+    if got["state"] in ("timeout", "load_error"):
         return None
     return got["repr"] if got["state"] == "value" else "raises " + got.get("type", "Exception")
 

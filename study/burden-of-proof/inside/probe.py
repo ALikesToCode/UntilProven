@@ -4,8 +4,9 @@ function  the submission is loaded into the namespace of the case
 files     the submitted files stand next to the case, which imports them
 stdin     the case calls run(text), which runs the submission as a program
 
-The state of a case: value, raised (by the submission), timeout, probe_error (the case itself is broken) or
-load_error. `is_expected` says whether the outcome is the claimed one.
+The state of a case: value, raised (by the submission), timeout, load_error (the submission does not load, or lacks what
+the task asks for, named in `needs`) or probe_error (the case itself is broken). `is_expected` says whether the outcome
+is the claimed one.
 """
 
 import contextlib
@@ -66,7 +67,7 @@ def run_program(text):
 
 
 def came_from_submission(error):
-    if isinstance(error, (RecursionError, ProgramError)):
+    if isinstance(error, (RecursionError, ProgramError)) or isinstance(error, SyntaxError) and error.filename in own:
         return True
     trace, last = error.__traceback__, None
     while trace:
@@ -75,6 +76,15 @@ def came_from_submission(error):
             return True
         trace = trace.tb_next
     return isinstance(error, TypeError) and "argument" in str(error)  # the call itself does not fit
+
+
+def check_needs(space):
+    """Raise unless the submission has the function, or the class and its method, that the task asks for."""
+    name, _, method = payload.get("needs", "").partition(".")
+    if name and name not in space:
+        raise NameError(f"name '{name}' is not defined")
+    if method:
+        getattr(space[name](), method)
 
 
 def outcome(case, space):
@@ -121,6 +131,7 @@ for case in payload["probes"]:
             signal.alarm(limit)
             if kind == "function":
                 exec(compile(payload["code"], "<submission>", "exec"), space)
+                check_needs(space)
                 space.pop("result", None)
             if kind == "stdin":
                 space["run"] = run_program

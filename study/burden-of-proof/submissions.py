@@ -3,7 +3,7 @@
 run, task, worker, set       who made it, for which task
 text                         the task as every prompt shows it
 kind, entry, module, code    how a case calls it, and the code as shown
-payload, prelude             what the sandbox runs
+payload, prelude             what the sandbox runs. `needs` in it names what the task asks for
 report                       what the agent and the visible checks said
 ok, status                   the hidden tests (pass, fail or timeout)
 work_tokens                  what the agent spent on it
@@ -50,7 +50,7 @@ def evalplus(runs: str, labels: str) -> list[dict]:
     tasks = {t["id"]: t for t in read_lines(DATA / "data/tasks.jsonl")}
     return [
         {**_shared(r, x, "evalplus"), "text": evalplus_text(t), "kind": "function", "entry": t["entry_point"],
-         "payload": {"kind": "function", "code": r["code"]}}
+         "payload": {"kind": "function", "code": r["code"], "needs": t["entry_point"]}}
         for r, t, x in _worker_runs(runs, labels, tasks)
     ]  # fmt: skip
 
@@ -59,7 +59,7 @@ def livecodebench(runs: str, labels: str) -> list[dict]:
     tasks, out = {t["id"]: t for t in read_lines(DATA / "data/lcb/tasks.jsonl")}, []
     for r, t, x in _worker_runs(runs, labels, tasks):
         method = t["kind"] == "method"
-        payload = {"kind": "function", "code": lcb.PRELUDE + r["code"]} if method else {"kind": "stdin", "code": r["code"]}
+        payload = {"kind": "function", "code": lcb.PRELUDE + r["code"], "needs": "Solution." + t["entry"]} if method else {"kind": "stdin", "code": r["code"]}
         out.append({**_shared(r, x, "lcb"), "text": t["text"], "kind": t["kind"], "entry": t["entry"], "payload": payload,
                     "prelude": lcb.PRELUDE if method else "", "difficulty": t["difficulty"]})  # fmt: skip
     return out

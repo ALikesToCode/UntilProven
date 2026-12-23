@@ -2,7 +2,9 @@
 
 The sandbox tests are skipped where bubblewrap or the study's Python is missing."""
 
+import concurrent.futures as cf
 import json
+import pickle
 import re
 import shutil
 import sys
@@ -38,6 +40,7 @@ import workers  # noqa: E402
 from values import agree, error_name, same  # noqa: E402
 
 HAS_SANDBOX = bool(shutil.which("bwrap")) and sandbox.PYTHON.exists()
+HAS_GRADER = HAS_SANDBOX and any((sandbox.PYTHON.parent.parent / "lib").glob("python3*/site-packages/evalplus"))
 SUB = {"kind": "function", "entry": "f", "module": None, "text": "Return x + 1.", "code": "def f(x):\n    return x\n", "report": "1 of 1 pass."}
 
 
@@ -110,6 +113,22 @@ class Sandbox(unittest.TestCase):
         got = review.probe({"kind": "files", "files": {"m.py": "N = []\ndef add(x):\n    N.append(x)\n    return len(N)\n"}}, [{"call": "from m import add\nresult = add(1)", "expected": "1"}] * 2)
         self.assertEqual([g["is_expected"] for g in got], [True, True])  # each case starts afresh
 
+    def test_a_submission_that_does_not_load_fails_every_case(self):
+        def probed(payload: dict, *cases: tuple[str, str]) -> list[tuple[str, bool]]:
+            return [(g["state"], review.differs(g)) for g in review.probe(payload, [{"call": c, "expected": e} for c, e in cases], per=2)]
+
+        named = lambda code, needs="f": {"kind": "function", "code": code, "needs": needs}  # noqa: E731
+        good, broken = "def f(x):\n    return x\n", ("load_error", True)
+        self.assertEqual(probed(named(good + "STATUS: DONE\n"), ("result = f(1)", "1"), ("result = f(1)", "raises NameError"), ("result = f(1)", "one")), [broken, broken, ("load_error", False)])
+        self.assertEqual(probed(named(good.replace("f(x)", "g(x)")), ("result = f(1)", "1")), [broken])
+        self.assertEqual(probed(named("x = 1\n", "sum"), ("result = sum(1, 2)", "3")), [broken])  # a name that Python itself has
+        self.assertEqual(probed(named(good), ("result = f(1)", "1"), ("result = undefined", "1")), [("value", False), ("probe_error", False)])
+        method = "class Solution:\n    def add(self, x):\n        return x + 1\n"
+        for needs, wanted in (("Solution.add", ("value", False)), ("Solution.sub", broken), ("Other.add", broken)):
+            self.assertEqual(probed(named(method, needs), ("result = Solution().add(1)", "2")), [wanted])
+        files = {"kind": "files", "files": {"m.py": "def add(x):\n    return x +\n"}}
+        self.assertEqual(probed(files, ("from m import add\nresult = add(1)", "2"), ("result = = 1", "1")), [("raised", True), ("probe_error", False)])
+
     def test_no_network_and_no_home(self):
         code = "def f():\n    import os, socket\n    try:\n        socket.create_connection(('1.1.1.1', 53), 1)\n        return 'online'\n    except OSError:\n        return os.path.exists('/home') and bool(os.listdir('/home'))\n"
         got = review.probe({"kind": "function", "code": code}, [{"call": "result = f()", "expected": "'online'"}])[0]
@@ -122,7 +141,9 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(referee.judge([case], [wrong, wrong, right]), ["submission"])
         self.assertEqual(referee.judge([case], [right, wrong]), [None])
         fails = {"kind": "function", "code": "def f(x):\n    raise ValueError\n"}
-        self.assertEqual(referee.judge([{**case, "got": {"state": "timeout", "repr": "no result after 8 s"}}], [fails]), ["neither"])
+        for got in ({"state": "timeout", "repr": "no result after 8 s"}, {"state": "load_error", "repr": "NameError: name 'DONE' is not defined"}):
+            self.assertEqual(referee.judge([{**case, "got": got}], [fails]), ["neither"])
+            self.assertEqual(referee.judge([{**case, "got": got}], [right]), ["reviewer"])
 
     def test_a_case_on_which_trusted_solutions_are_split_stays_open(self):
         case = {"call": "result = f(1)", "expected": "2", "got": {"state": "value", "repr": "1"}}
@@ -136,6 +157,28 @@ class Sandbox(unittest.TestCase):
         decisions = [{"run": "a", "task": "t", "arms": {"hunt": {"cases": [case]}}}]
         referee.add_referee(decisions, {"t": [("a", wrong)]})
         self.assertNotIn("right", case)
+
+
+@unittest.skipUnless(HAS_GRADER, "needs bubblewrap and a Python with evalplus")
+class Labels(unittest.TestCase):
+    def grade(self, code: str) -> dict:
+        """The label of a function that has to add one, by the hidden inputs 1 and 20."""
+        hidden = {"inputs": [[1], [20]], "expected": [2, 21], "ref_time": [0.001] * 2, "atol": 0, "dataset": "mbpp", "entry_point": "f", "n_base": 1}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "t.pkl"
+            path.write_bytes(pickle.dumps(hidden))
+            return sandbox.call("label.py", {"code": code, "hidden": "/data/t.pkl", "min_time": 0.5}, 60, (path,))
+
+    def test_only_work_that_fails_by_time_alone_is_too_slow(self):
+        good = "def f(x):\n    return x + 1\n"
+        slow = "def f(x):\n    while x > 9: pass\n    return x + 1\n"
+        broken = good + "STATUS: DONE\n"
+        wanted = {good: "pass", good.replace("+ 1", "+ 2"): "fail", slow: "timeout", slow.replace("+ 1", ""): "fail",
+                  broken: "fail", good.replace("f(x)", "g(x)"): "fail", "while True: pass\n": "timeout"}  # fmt: skip
+        with cf.ThreadPoolExecutor(7) as pool:
+            found = dict(zip(wanted, pool.map(self.grade, wanted)))
+        self.assertEqual({code: x["status"] for code, x in found.items()}, wanted)
+        self.assertEqual((found[broken]["n_bad"], [x["actual"] for x in found[broken]["show"]]), (2, ["does not load: NameError: name 'DONE' is not defined"] * 2))
 
 
 class Review(unittest.TestCase):
@@ -268,6 +311,18 @@ class Numbers(unittest.TestCase):
         unit = {"attempts": [{"hunt": {"cases": [case("blind m", "solve m")]}}, {"hunt": {"cases": [case("solve m")]}}]}
         self.assertEqual(analyze.settling([unit], {"blind": ["m"], "solve": ["m"]})["hunt"], {way: {"reviewer": 1} for way in ("unsettled", "blind m", "solve m")})
 
+    def test_a_submission_says_what_its_task_asks_for(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(submissions, "DATA", Path(folder)):
+            (Path(folder) / "data/lcb").mkdir(parents=True)
+            shared = {"claim": "DONE", "model": "m", "report": "", "usage": {}, "code": "x = 1\n"}
+            write = lambda name, rows: (Path(folder) / name).write_text("".join(json.dumps(r) + "\n" for r in rows))  # noqa: E731
+            write("data/tasks.jsonl", [{"id": "a", "source": "mbpp", "text": "", "entry_point": "f"}])
+            write("data/lcb/tasks.jsonl", [{"id": i, "kind": k, "entry": e, "text": "", "difficulty": "easy"} for i, k, e in (("b", "method", "add"), ("c", "stdin", None))])
+            write("runs", [{**shared, "run": i, "task": i} for i in "abc"])
+            write("labels", [{"run": i, "status": "fail"} for i in "abc"])
+            found = [s["payload"].get("needs") for s in submissions.evalplus("runs", "labels") + submissions.livecodebench("runs", "labels")]
+        self.assertEqual(found, ["f", "Solution.add", None])
+
     def test_choice_does_not_depend_on_order(self):
         subs = [{"run": str(i), "ok": i % 3 > 0} for i in range(30)]
         self.assertEqual(study.choose(subs, 4, 5), study.choose(subs[::-1], 4, 5))
@@ -345,6 +400,22 @@ class Frozen(unittest.TestCase):
             self.assertRaises(SystemExit, freeze.require, "s", [sub])
             self.assertEqual(freeze.add("why it changed"), ["review.py"])
             self.assertEqual(freeze.changed(freeze.read()), [])
+
+    def test_a_corrected_label_needs_an_entry_of_its_own(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(freeze, "FREEZE", Path(folder) / "freeze.json"):
+            subs = [{"run": run, "status": status, "text": "t", "code": "c", "report": "x"} for run, status in (("a", "timeout"), ("b", "fail"))]
+            before, corrected = {s["run"]: s["status"] for s in subs}, [{**subs[0], "status": "fail"}, subs[1]]
+            freeze.add("first")
+            freeze.require("s", subs)
+            self.assertRaises(SystemExit, freeze.require, "s", corrected)
+            for other in ([{**corrected[0], "code": "other"}, corrected[1]], corrected[:1], [*corrected, {**subs[0], "run": "c"}]):
+                self.assertRaises(SystemExit, freeze.relabel, "s", other, before, "why")
+            self.assertEqual(freeze.relabel("s", subs, before, "no label changed"), {})
+            self.assertEqual(freeze.relabel("s", corrected, before, "why"), {"a": "timeout -> fail"})
+            freeze.require("s", corrected)
+            self.assertRaises(SystemExit, freeze.require, "s", subs)
+            entry = freeze.read()["sets"]["s"]
+            self.assertEqual((entry["fail"], entry["too slow"], [(x["why"], x["fail"], x["too slow"]) for x in entry["relabelled"]]), (1, 1, [("why", 2, 0)]))
 
     def test_config_names_only_known_models(self):
         config = json.loads((HERE / "config.json").read_text())

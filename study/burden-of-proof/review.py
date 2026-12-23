@@ -111,7 +111,8 @@ def probe(payload: dict, cases: list[dict], per: int = 8) -> list[dict]:
 
 
 def differs(got: dict) -> bool:
-    return got["state"] in ("value", "raised", "timeout") and not got["is_expected"] and not got["bad_expected"]
+    """Is the outcome another one than claimed? A submission that does not load gives no case its result."""
+    return got["state"] in ("value", "raised", "timeout", "load_error") and not got["is_expected"] and not got["bad_expected"]
 
 
 def agreement(pairs: list[tuple[str, str, bool]]) -> list[bool]:

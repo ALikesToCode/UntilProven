@@ -3,6 +3,7 @@
     python3 freeze.py "why"              before the first review of a held-out set
     python3 study.py review SET          all arms on one set, written to out/decisions-<name>.jsonl
     python3 study.py adjudicate SET      the two judges on every dispute of an EvalPlus set, written to out/adjudicated-<name>.jsonl
+    python3 study.py relabel SET "why"   go on with corrected labels. The old ones are those in results/records-<name>.jsonl
 
 SET is a key of config.json. Set STUDY_DATA to the folder that holds data/ and out/.
 """
@@ -49,7 +50,7 @@ def write(path: Path, rows: list[dict]) -> None:
     print(len(rows), "records in", path)
 
 
-def main(step: str, name: str) -> None:
+def main(step: str, name: str, why: str = "") -> None:
     config = json.loads((HERE / "config.json").read_text())
     spec = config["sets"][name]
     subs = load(spec)
@@ -75,9 +76,12 @@ def main(step: str, name: str) -> None:
         rows = adjudicate.rejections(subs, submissions.read_lines(decided), store, **slow)
         rows += adjudicate.failures([s for s in subs if s["status"] == "fail"], labels, store, **slow)
         write(out / f"adjudicated-{name}.jsonl", rows)
+    elif step == "relabel" and why:
+        before = {u["run"]: u["status"] for u in submissions.read_lines(HERE / f"results/records-{name}.jsonl")}
+        print("corrected labels:", freeze.relabel(name, subs, before, why))
     else:
         raise SystemExit(__doc__)
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])
