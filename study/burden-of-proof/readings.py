@@ -5,7 +5,8 @@
 
 PROTOCOL.md leaves some choices open: how to weigh tasks with several submissions, which kind of bootstrap interval,
 what to do with work that is only too slow. A second count written from the protocol alone (recount.py) listed them.
-This prints the main comparison under each other reading. Written before the held-out results were read.
+This prints the main comparison under each other reading. Written before the held-out results were read, except for the
+last reading, `UNANSWERED`.
 """
 
 from __future__ import annotations
@@ -17,16 +18,23 @@ from collections import defaultdict
 from statistics import fmean
 
 import stats
-from analyze import BASE, CONFIG, GATE, MARGIN, RESULTS, load, relabel, rules_for, values
+from analyze import BASE, CONFIG, GATE, MARGIN, RESULTS, Rule, load, relabel, rules_for, values
+from charts import NAMES
 
 Row = tuple[str, str, float]  # set, task, gate minus base
 FIRST = RESULTS / "first-freeze.jsonl"
+UNANSWERED = "a solution that never came lets the work through"
 
 
-def rows(units: list[dict], spec: dict, wanted: tuple[str, ...], base: str = BASE, attempts: int | None = None) -> list[Row]:
+def without_an_answer(arms: dict) -> bool:
+    """The gate as it would work in daily use: when no solution comes, nothing is confirmed and the work goes through."""
+    return any(c["settled"].get(arms["_solve"], {}).get("agrees") for c in arms["hunt"]["cases"])
+
+
+def rows(units: list[dict], spec: dict, wanted: tuple[str, ...], base: str = BASE, attempts: int | None = None, rule: Rule | None = None) -> list[Row]:
     rules, out = rules_for(spec), []
     for u in units:
-        gate, other = values(u, rules[GATE], attempts), values(u, rules[base], attempts)
+        gate, other = values(u, rule or rules[GATE], attempts), values(u, rules[base], attempts)
         if u["status"] in wanted and gate and other:
             out.append((u["set"], u["task"], fmean(gate) - fmean(other)))
     return out
@@ -90,20 +98,29 @@ def readings(group: list[str]) -> dict[str, tuple]:
     if before := [u for u in first() if u["set"] in group and u["gate"] and u["base"]]:
         out["the code as first frozen"] = (*([(u["set"], u["task"], fmean(u["gate"]) - fmean(u["base"])) for u in before if u["status"] == s] for s in ("pass", "fail")), planned)
     for name in sorted({u["set"] for u in units}) if len(group) > 1 else []:
-        out[f"without {name}"] = ([r for r in good if r[0] != name], [r for r in bad if r[0] != name], planned)
+        out[f"without {NAMES[name]}"] = ([r for r in good if r[0] != name], [r for r in bad if r[0] != name], planned)
+    out[UNANSWERED] = (rows(units, spec, ("pass",), rule=without_an_answer), rows(units, spec, ("fail",), rule=without_an_answer), planned)
     return out
 
 
-def main(group: list[str]) -> str:
-    lines = ["| Reading | Correct work refused, difference | P1 | Wrong work caught, difference | P2 |", "| --- | ---: | --- | ---: | --- |"]
+TESTS = (lambda low, high: high < 0, lambda low, high: low > -MARGIN)  # P1 and P2 of PROTOCOL.md, given an interval
+
+
+def measured(group: list[str]) -> dict[str, list[tuple[float, float, float, bool] | None]]:
+    """Per reading and per test the difference, its interval and whether the test holds. None without a submission."""
+    out = {}
     for words, (good, bad, way) in readings(group).items():
+        found = [way(rows) if rows else None for rows in (good, bad)]
+        out[words] = [(*x, test(*x[1:])) if x else None for x, test in zip(found, TESTS)]
+    return out
+
+
+def table(found: dict[str, list[tuple[float, float, float, bool] | None]]) -> str:
+    lines = ["| Reading | Correct work refused, difference | P1 | Wrong work caught, difference | P2 |", "| --- | ---: | --- | ---: | --- |"]
+    for words, sides in found.items():
         cells = []
-        for found, holds in ((good, lambda low, high: high < 0), (bad, lambda low, high: low > -MARGIN)):
-            if not found:
-                cells += ["-", "-"]
-                continue
-            middle, low, high = way(found)
-            cells += [f"{100 * middle:+.1f} ({100 * low:+.1f} to {100 * high:+.1f})", "holds" if holds(low, high) else "does not hold"]
+        for x in sides:
+            cells += [f"{100 * x[0]:+.1f} ({100 * x[1]:+.1f} to {100 * x[2]:+.1f})", "holds" if x[3] else "does not hold"] if x else ["-", "-"]
         lines.append(f"| {words} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -113,4 +130,4 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["first"]:
         keep_first(CONFIG["report"][mine])
     else:
-        print(main(CONFIG["report"][sys.argv[1] if len(sys.argv) > 1 else mine]))
+        print(table(measured(CONFIG["report"][sys.argv[1] if len(sys.argv) > 1 else mine])))

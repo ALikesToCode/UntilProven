@@ -409,8 +409,30 @@ class AfterTheFreeze(unittest.TestCase):
             for a, b in zip(way(rows), (main[side]["difference"], *main[side]["by task"])):
                 self.assertAlmostEqual(a, b)
         self.assertEqual(len(found["work that is only too slow counts as wrong"][1]), len(bad) + 3)
-        self.assertEqual({name for name, _, _ in found["without lcb"][0]}, {"untilproven", "evalplus"})
+        self.assertEqual({name for name, _, _ in found["without LiveCodeBench"][0]}, {"untilproven", "evalplus"})
         self.assertAlmostEqual(readings.within_sets([("a", "t", 1.0), ("b", "u", 0.0)])[1], 0.5)
+
+    def test_a_solution_that_never_came_can_count_as_letting_the_work_through(self):
+        spec = {"reviewer": "m", "blind": [], "solve": ["m"], "arms": ["strict", "hunt"]}
+
+        def unit(task: str, settled: dict) -> dict:
+            arms = {"_blind": None, "_solve": "solve m", "strict": {"reject": True}, "hunt": {"reproduced": 1, "cases": [{"settled": settled}]}}
+            return {"set": "s", "task": task, "status": "fail", "attempts": [arms]}
+
+        units = [unit("a", {"solve m": {"agrees": True}}), unit("b", {"solve m": {"agrees": False}}), unit("c", {})]
+        self.assertEqual(readings.rows(units, spec, ("fail",)), [("s", "a", 0.0), ("s", "b", -1.0)])
+        self.assertEqual(readings.rows(units, spec, ("fail",), rule=readings.without_an_answer), [("s", "a", 0.0), ("s", "b", -1.0), ("s", "c", -1.0)])
+
+    def test_every_reading_says_whether_each_test_holds(self):
+        way = lambda rows: rows[0]  # noqa: E731
+        found = {"both": ([(-0.03, -0.06, -0.001)], [(-0.04, -0.099, 0.01)], way), "neither": ([(-0.03, -0.06, 0.0)], [(-0.04, -0.1, 0.01)], way), "no work": ([], [], way)}
+        with mock.patch.object(readings, "readings", lambda group: found):
+            measured = readings.measured(["any"])
+        self.assertEqual({words: [x and x[3] for x in both] for words, both in measured.items()}, {"both": [True, True], "neither": [False, False], "no work": [None, None]})
+        self.assertEqual(readings.table(measured).splitlines()[2:], [
+            "| both | -3.0 (-6.0 to -0.1) | holds | -4.0 (-9.9 to +1.0) | holds |",
+            "| neither | -3.0 (-6.0 to +0.0) | does not hold | -4.0 (-10.0 to +1.0) | does not hold |",
+            "| no work | - | - | - | - |"])  # fmt: skip
 
     def test_the_result_of_the_first_code_stays_in_the_report(self):
         group = ["dev-untilproven", "dev-evalplus"]
