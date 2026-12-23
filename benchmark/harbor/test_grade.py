@@ -229,6 +229,29 @@ class GraderSecurityTests(unittest.TestCase):
             xfail_res = GRADE.run_hidden(app, xfail_source, 1)
             self.assertFalse(xfail_res['ok'])
 
+    def test_module_setup_and_teardown_run(self):
+        source = (
+            'import unittest\n'
+            'STATE = {}\n'
+            'def setUpModule(): STATE["ready"] = True\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_ready(self): self.assertTrue(STATE.get("ready"))\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            read_fd, write_fd = os.pipe()
+            try:
+                config = json.dumps({'source': source, 'fd': write_fd, 'token': 'x'}).encode()
+                done = subprocess.run(
+                    [sys.executable, '-I', '-B', '-S', '-c', GRADE.RUNNER],
+                    cwd=tmp, input=config, capture_output=True, pass_fds=(write_fd,), timeout=30, check=False,
+                )
+            finally:
+                os.close(write_fd)
+            with os.fdopen(read_fd, 'rb') as pipe:
+                report = json.loads(pipe.read())
+        self.assertEqual(done.returncode, 0, done.stderr.decode())
+        self.assertEqual((report['ran'], report['failed'], report['errors']), (1, 0, 0))
+
     def test_b3_forged_reward_overwritten(self):
         for name in PROBE_TASKS:
             task = TASKS / name
