@@ -218,9 +218,11 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.records: dict[str, dict] = {}
+        self.before = ""  # a line break when a kill tore the last line, so that the next record does not join it
         if path.exists():
-            for line in path.open():
-                with contextlib.suppress(json.JSONDecodeError):  # a torn last line after a kill
+            for line in path.open(errors="replace"):  # a kill can also cut a letter in half
+                self.before = "" if line.endswith("\n") else "\n"
+                with contextlib.suppress(json.JSONDecodeError):
                     record = json.loads(line)
                     self.records[record["key"]] = record
         self.file = path.open("a")
@@ -228,8 +230,9 @@ class Store:
     def put(self, record: dict) -> None:
         with self.lock:
             self.records[record["key"]] = record
-            self.file.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self.file.write(self.before + json.dumps(record, ensure_ascii=False) + "\n")
             self.file.flush()
+            self.before = ""
 
 
 def job(model: str, prompt: str | list[dict], params: dict, rep: int, **meta) -> dict:

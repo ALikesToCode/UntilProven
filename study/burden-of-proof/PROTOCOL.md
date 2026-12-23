@@ -192,3 +192,9 @@ second reviewer, three answers came late, and one solution and one review never 
 LiveCodeBench statement (third entry in `freeze.json`). Two records had one, both from an example: a submission that
 holds the expected output, and a case that uses the input. No number changes. I also counted the main comparison
 without the three late solutions, and both differences stay within 0.1 points.
+
+**24 December 2026, after the results were read.** An automated review of the pull request compared the code with this
+plan once more.
+
+1. When a run was killed while it wrote an answer, the next answer joined the torn line and was lost too (`calls.py`).
+   No file with stored answers has such a line.

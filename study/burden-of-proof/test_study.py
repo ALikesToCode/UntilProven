@@ -301,6 +301,18 @@ class Workers(unittest.TestCase):
         self.assertTrue(lcb.same_json("[1, 0.3000000001]", "[1, 0.3]"))
 
 
+class Calls(unittest.TestCase):
+    def test_an_answer_after_a_torn_line_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, whole = Path(folder) / "calls.jsonl", json.dumps({"key": "a", "text": "caf\u00e9"}, ensure_ascii=False).encode()
+            for torn in (whole[:-1], whole[: whole.index(b"\xc3") + 1], whole):  # in the text, inside a letter, and before the line break
+                path.write_bytes(whole + b"\n" + torn)
+                for key in "bc":
+                    calls.Store(path).put({"key": key, "text": "x"})
+                self.assertEqual(sorted(calls.Store(path).records), ["a", "b", "c"])
+                self.assertEqual(path.read_bytes()[len(whole) + 1 + len(torn) :].count(b"\n"), 3)
+
+
 class Frozen(unittest.TestCase):
     def test_a_change_after_the_freeze_shows(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(freeze, "FREEZE", Path(folder) / "freeze.json"):
