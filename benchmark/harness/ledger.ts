@@ -417,6 +417,21 @@ export class RunLedger {
     return [...this.quarantined.entries()].map(([callKey, info]) => ({ callKey, ...info }));
   }
 
+  getQuarantinedEntry(stage: LedgerStage, uid: string): { reason: string; exposureUsd: number } | undefined {
+    const info = this.quarantined.get(this.stageKey(stage, uid));
+    return info ? { ...info } : undefined;
+  }
+
+  getLatestStartEvent(stage: LedgerStage, uid: string): LedgerEvent | undefined {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      const ev = this.events[i]!;
+      if (ev.stage === stage && ev.uid === uid && ev.state === 'started') {
+        return { ...ev };
+      }
+    }
+    return undefined;
+  }
+
   confirmedSpendUsd(): number {
     let total = 0;
     for (const a of this.attempts.values()) {

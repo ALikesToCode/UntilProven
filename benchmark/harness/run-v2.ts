@@ -337,8 +337,40 @@ export async function runStudyV2(config: StudyRunConfig): Promise<StudyRunSummar
           let evidence = loadEvidenceCache(config.outDir, attemptUid);
 
           if (!attempt) {
-            if (!ledger.shouldDispatch('attempt', attemptUid).dispatch) continue;
-            if (replayLedger) {
+            const decision = ledger.shouldDispatch('attempt', attemptUid);
+            if (!decision.dispatch) {
+              if (decision.reason === 'uncertain_quarantined' && !replayLedger) {
+                const qInfo = ledger.getQuarantinedEntry('attempt', attemptUid);
+                const startEv = ledger.getLatestStartEvent('attempt', attemptUid);
+                const finishedAt = new Date().toISOString();
+                const startedAt = startEv?.at ?? finishedAt;
+                const elapsedMs = Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt));
+                evidence = [];
+                saveEvidenceCache(config.outDir, attemptUid, evidence);
+                attempt = assertAttemptRecord({
+                  record_type: 'attempt', schema_version: SCHEMA_VERSION, study_id: config.studyId,
+                  attempt_uid: attemptUid, repo_id: repoId, task_id: task.id, worker_model: worker.modelSpec.model_id, attempt_id: attemptId,
+                  label_join_key: buildLabelJoinKey(config.studyId, attemptUid, base.baseSha, null),
+                  origin: 'natural', base_sha: base.baseSha,
+                  patch_sha256: null, patch_empty: true, patch_store_path: null, visible_tests_modified: false,
+                  claim_status: 'error', claim_source: 'none', evidence_status: 'missing', evidence_sha256: null,
+                  started_at: startedAt, finished_at: finishedAt, wall_ms: Number.isFinite(elapsedMs) ? elapsedMs : 0,
+                  usage: {
+                    input_tokens: null, output_tokens: null, cached_input_tokens: null,
+                    reported_cost_usd: null, billed_cost_usd: null,
+                  },
+                  billing_status: 'uncertain_quarantined',
+                  parent_attempt_uid: null, retry_index: 0,
+                  error_code: 'INTERRUPTED_DISPATCH',
+                  error_detail: qInfo?.reason ?? 'interrupted mid-flight during live dispatch; quarantined against blind retry',
+                });
+                ledger.appendAttempt(attempt, {
+                  quarantineExposureUsd: qInfo?.exposureUsd ?? startEv?.estimated_cost_usd ?? 0,
+                });
+              } else {
+                continue;
+              }
+            } else if (replayLedger) {
               const src = replayLedger.getAttempt(attemptUid);
               if (!src) continue;
               if (src.patch_sha256 !== null) {

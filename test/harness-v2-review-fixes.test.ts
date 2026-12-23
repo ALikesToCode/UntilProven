@@ -2,11 +2,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ReviewerBackend, createOfflineMockReviewer } from '../benchmark/harness/conditions';
+import { RunLedger } from '../benchmark/harness/ledger';
+import { loadTasks, run } from '../benchmark/harness/lib';
 import {
   applyPatchToCleanCheckout,
   captureWorkspacePatch,
   initBaseRepo,
 } from '../benchmark/harness/patch-store';
+import { WorkerBackend, createOfflineMockWorker, runStudyV2 } from '../benchmark/harness/run-v2';
+import { CONDITIONS, buildAttemptUid, buildReviewUid } from '../benchmark/harness/schema';
 
 const tempDirs: string[] = [];
 
@@ -51,5 +56,115 @@ describe('UntilProven v2 review fixes', () => {
     expect(readFileSync(join(destDir, 'café.py'), 'utf8')).toBe('VALUE = "crème"\n');
     expect(existsSync(join(destDir, ' spaced .txt'))).toBe(true);
     expect(readFileSync(join(destDir, ' spaced .txt'), 'utf8')).toBe('hello\n');
+  });
+
+  it('persists one terminal error attempt for an interrupted live worker assignment, keeps quarantine, and includes it in scorer denominators', async () => {
+    const task = loadTasks(['t01_duration'])[0]!;
+    const outDir = makeTempDir('up-fix-interrupted-');
+    const sealedLabelsPath = join(makeTempDir('up-fix-interrupted-sealed-'), 'labels.jsonl');
+
+    let crashCalls = 0;
+    const crashingWorker: WorkerBackend = {
+      modelSpec: { model_id: 'live-crash-worker', provider: 'sim', pinned_version: '1.0' },
+      async run() {
+        crashCalls += 1;
+        throw new Error('CRASH_MID_DISPATCH');
+      },
+    };
+    const okWorker: WorkerBackend = {
+      modelSpec: { model_id: 'live-ok-worker', provider: 'sim', pinned_version: '1.0' },
+      async run(ws, t) {
+        const inner = await createOfflineMockWorker('reference').run(ws, t, 'ignored', 10_000);
+        return {
+          ...inner,
+          billing: { inputTokens: 100, outputTokens: 50, cachedInputTokens: 0, reportedCostUsd: 0.01, billedCostUsd: 0.01 },
+        };
+      },
+    };
+    const baseRev = createOfflineMockReviewer('live-sim-reviewer');
+    const liveReviewer: ReviewerBackend = {
+      modelSpec: { model_id: 'live-sim-reviewer', provider: 'sim', pinned_version: '1.0' },
+      async review(req) {
+        const inner = await baseRev.review(req);
+        return {
+          ...inner,
+          billing: { inputTokens: 50, outputTokens: 20, cachedInputTokens: 0, reportedCostUsd: 0.005, billedCostUsd: 0.005 },
+        };
+      },
+    };
+
+    const runConfig = {
+      mode: 'live' as const,
+      studyId: 'fix-interrupted-assignment',
+      outDir,
+      sealedLabelsPath,
+      tasks: [task],
+      workers: [crashingWorker, okWorker],
+      reviewer: liveReviewer,
+      attemptsPerCell: 1,
+      seed: 'interrupted-seed',
+      totalBudgetCapUsd: 5.0,
+      perJobBudgetCapUsd: 1.0,
+      estimatedWorkerCostUsd: 0.25,
+      estimatedReviewCostUsd: 0.05,
+      gradeHidden: true,
+      lockLabels: true,
+    };
+
+    // Run 1 crashes mid-flight after recording worker dispatch start.
+    await expect(runStudyV2(runConfig)).rejects.toThrow('CRASH_MID_DISPATCH');
+    expect(crashCalls).toBe(1);
+
+    // Run 2 resumes: must NOT retry crashingWorker, must write 1 terminal error attempt, and complete okWorker.
+    const resumed = await runStudyV2(runConfig);
+    expect(crashCalls).toBe(1);
+    expect(resumed.validationErrors).toEqual([]);
+    expect(resumed.attempts).toBe(2);
+    expect(resumed.reviews).toBe(8);
+    expect(resumed.labels).toBe(2);
+    expect(resumed.quarantined).toBe(1);
+    expect(resumed.budget.quarantinedExposureUsd).toBeCloseTo(0.25, 6);
+
+    const crashUid = buildAttemptUid('untilproven-bench', task.id, 'live-crash-worker', 'a1');
+    const ledger = RunLedger.open(outDir);
+    const errAttempt = ledger.getAttempt(crashUid);
+    expect(errAttempt).toBeDefined();
+    expect(errAttempt!.claim_status).toBe('error');
+    expect(errAttempt!.billing_status).toBe('uncertain_quarantined');
+    expect(errAttempt!.patch_sha256).toBeNull();
+    expect(ledger.shouldDispatch('attempt', crashUid)).toEqual({
+      dispatch: false,
+      reason: 'uncertain_quarantined',
+    });
+    for (const cond of CONDITIONS) {
+      const rev = ledger.getReview(buildReviewUid(crashUid, cond))!;
+      expect(rev.approved).toBe(false);
+      expect(rev.verdict).toBe('missing');
+    }
+
+    // Run 3 resumes again: idempotent, still no retry, no duplicate attempt, exposure preserved.
+    const resumedAgain = await runStudyV2(runConfig);
+    expect(crashCalls).toBe(1);
+    expect(resumedAgain.attempts).toBe(2);
+    expect(resumedAgain.quarantined).toBe(1);
+    expect(resumedAgain.budget.quarantinedExposureUsd).toBeCloseTo(0.25, 6);
+
+    // Both Python scorers must include the interrupted error attempt in the assigned-run denominator (N=2).
+    const scorerRes = await run('python3', [
+      '-B', 'benchmark/v2/reference_scorer.py', outDir, '--labels', sealedLabelsPath, '--json',
+    ]);
+    expect(scorerRes.code, `${scorerRes.stdout}\n${scorerRes.stderr}`).toBe(0);
+    const scored = JSON.parse(scorerRes.stdout) as {
+      counts: { assigned_runs: number; task_success_count: number; task_success_rate: number; worker_status_counts: { error: number } };
+      operational: { worker_quarantined_count: number };
+    };
+    expect(scored.counts.assigned_runs).toBe(2);
+    expect(scored.counts.worker_status_counts.error).toBe(1);
+    expect(scored.counts.task_success_count).toBe(1);
+    expect(scored.counts.task_success_rate).toBeCloseTo(0.5, 6);
+    expect(scored.operational.worker_quarantined_count).toBe(1);
+
+    const replayRes = await run('python3', ['-B', 'benchmark/v2/replay.py', outDir, '--labels', sealedLabelsPath]);
+    expect(replayRes.code, `${replayRes.stdout}\n${replayRes.stderr}`).toBe(0);
   });
 });
