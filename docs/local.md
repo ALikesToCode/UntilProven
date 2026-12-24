@@ -218,6 +218,8 @@ The agent can read the reason, so use a case you can give away. Blanks at the en
 
 This needs work you can run on an input whose result the task settles. It says nothing about a layout, a refactoring or a migration. Your solution can also share your own misreading of the task.
 
+The [study of refusals](../study/burden-of-proof/REPORT.md) measured this step with a model as the reviewer. The separate solution dropped 80 of 187 wrong cases and kept 399 of 410 right ones. The other 107 wrong cases passed. There, one model wrote both the case and the solution, and it can misread a task twice in the same way. Taken as a whole, the gate did no better than asking the same model plainly whether the work is right. What `challenge` adds is an objection that anybody can run again.
+
 ## Run an independent check
 
 Use a trusted copy of the CLI. Choose the command and the tests outside the proposed change. Replace `CRITERION_ID` with the id from `show`. This example assumes a Node test suite in the reviewer's environment.
