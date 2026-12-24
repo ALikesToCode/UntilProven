@@ -220,3 +220,7 @@ machine was busy, and gave the stored outcome when they ran alone. And the other
 on every hidden test, also on those the grader had skipped. None gave a wrong result or an error.
 
 Programs that read standard input had 7 seconds for a case and not 8, since the first freeze (`inside/probe.py`).
+
+**24 December 2026, after the results were read.** A review of that correction found that its second point went too far. A
+case whose own code is broken could count against a program that does not load. Now it does not (`inside/probe.py`). No case of
+this study is like that. Every case against the four programs still counts, and no number changes.

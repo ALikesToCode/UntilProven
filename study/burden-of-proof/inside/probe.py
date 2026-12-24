@@ -9,6 +9,7 @@ the task asks for, named in `needs`) or probe_error (the case itself is broken).
 is the claimed one.
 """
 
+import ast
 import contextlib
 import io
 import json
@@ -83,8 +84,19 @@ def check_needs(space):
     name, _, method = payload.get("needs", "").partition(".")
     if name and name not in space:
         raise NameError(f"name '{name}' is not defined")
-    if method:
-        getattr(space[name](), method)
+    if name and not callable(getattr(space[name](), method) if method else space[name]):
+        raise TypeError(f"'{method or name}' is not a function")
+
+
+def shows_something(call):
+    """Can this case say anything about a submission that does not load? Its own code has to parse, to use what the task
+    asks for and to leave a result. When the submission loads, running the case tells."""
+    try:
+        names = [node for node in ast.walk(ast.parse(call)) if isinstance(node, ast.Name)]
+    except (SyntaxError, ValueError):
+        return False
+    needed = payload.get("needs", "").partition(".")[0]
+    return any(n.id == "result" and isinstance(n.ctx, ast.Store) for n in names) and (not needed or any(n.id == needed for n in names))
 
 
 def outcome(case, space):
@@ -139,7 +151,8 @@ for case in payload["probes"]:
         except Timeout:
             record = {"state": "timeout", "repr": f"no result after {limit} s"}
         except BaseException as e:
-            record = {"state": "load_error", "repr": f"{type(e).__name__}: {str(e)[:300]}"}
+            state = "load_error" if shows_something(case["call"]) else "probe_error"
+            record = {"state": state, "repr": f"{type(e).__name__}: {str(e)[:300]}"}
         finally:
             signal.alarm(0)
         verdict = matches(case["expected"], record, value) if case.get("expected") is not None else False
