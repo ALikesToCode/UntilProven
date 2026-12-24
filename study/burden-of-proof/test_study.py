@@ -541,18 +541,18 @@ class AfterTheFreeze(unittest.TestCase):
         self.assertEqual(readings.rows(units, spec, ("fail",), rule=readings.without_an_answer), [("s", "a", 0.0), ("s", "b", -1.0), ("s", "c", -1.0)])
 
     def test_what_the_last_correction_changed_is_shown(self):
-        def unit(run: str, status: str, state: str) -> dict:
-            case = {"got": {"state": state}, "settled": {"solve m": {"agrees": True}}}
+        def unit(run: str, status: str, state: str, agrees: bool = True) -> dict:
+            case = {"got": {"state": state}, "settled": {"solve m": {"agrees": agrees}}}
             arms = {"_blind": None, "_solve": "solve m", "strict": {"reject": True}, "hunt": {"reproduced": 1, "cases": [case]}}
             return {"set": "s", "run": run, "task": run, "status": status, "attempts": [arms]}
 
-        units = [unit("a", "fail", "value"), unit("b", "fail", "load_error"), unit("c", "pass", "value")]
+        units = [unit("a", "fail", "value"), unit("b", "fail", "load_error"), unit("c", "pass", "value"), unit("d", "timeout", "value"), unit(readings.UNFINISHED, "timeout", "value", agrees=False)]
         spec = {"reviewer": "m", "blind": [], "solve": ["m"], "arms": ["strict", "hunt"]}
         with mock.patch.object(readings, "load", lambda name: units), mock.patch.dict(readings.CONFIG["sets"], {"s": spec}):
             found = readings.last_correction(["s"])
         gaps = {words: [gap for _, _, gap in bad] for words, (_, bad, _) in found.items()}
-        self.assertEqual(gaps, {"labels and rule corrected, the main result": [0.0, 0.0], "only the labels corrected": [0.0, -1.0], "nothing corrected": [0.0]})
-        self.assertEqual([len(good) for good, _, _ in found.values()], [1, 1, 1])
+        self.assertEqual(gaps, {"labels and rule corrected, the main result": [0.0, 0.0], "only the labels corrected": [0.0, -1.0], "nothing corrected": [0.0], "one more slow program counted as wrong": [0.0, 0.0, -1.0]})
+        self.assertEqual([len(good) for good, _, _ in found.values()], [1, 1, 1, 1])
 
     def test_every_reading_says_whether_each_test_holds(self):
         way = lambda rows: rows[0]  # noqa: E731

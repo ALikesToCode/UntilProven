@@ -166,15 +166,15 @@ def objections(units: list[dict]) -> dict:
     return out | {"objections_unanswered": sum(arms["_solve"] not in c["settled"] and "right" not in c for c, arms in first)}
 
 
-def correction(units: list[dict], fixed: dict) -> dict:
-    """The programs that do not load, by the reason, and the second test with and without the correction that they led to.
-    `fixed` is what readings.measured found for readings.last_correction."""
-    dead = [u for u in units if readings.does_not_load(u)]
+def correction(sets: dict[str, list[dict]], fixed: dict) -> dict:
+    """The EvalPlus programs that do not load, by the reason, and the second test with and without the correction that they
+    led to. `fixed` is what readings.measured found for readings.last_correction."""
+    dead = [u for name, units in sets.items() if CONFIG["sets"][name]["source"] == "evalplus" for u in units if readings.does_not_load(u)]
     own_line = sum(any(c["got"]["repr"] == "NameError: name 'DONE' is not defined" for arms in u["attempts"] for a in arms.values() if isinstance(a, dict) for c in a.get("cases", [])) for u in dead)
     out = {"dead": len(dead), "dead_own_line": own_line, "dead_other_name": len(dead) - own_line}
     for key, (_, x) in zip(("corrected", "labels_only", "uncorrected"), fixed.values()):
         out |= {f"{key}_p2_gap": 100 * abs(x[0]), f"{key}_p2_low": 100 * x[1]} if x else {}
-    return out | ({"labels_cost": out["labels_only_p2_gap"] - out["uncorrected_p2_gap"], "rule_gives": out["labels_only_p2_gap"] - out["corrected_p2_gap"]} if "corrected_p2_gap" in out else {})
+    return out | ({"rule_gives": out["labels_only_p2_gap"] - out["corrected_p2_gap"]} if "corrected_p2_gap" in out else {})
 
 
 def earlier(units: list[dict]) -> dict:
@@ -212,7 +212,7 @@ def numbers(r: dict, sets: dict[str, list[dict]], group: str, other: dict, fixed
     f |= {f"{short(n)}_submissions": len(units) for n, units in sets.items()} | {f"{short(n)}_tasks": len({u["task"] for u in units}) for n, units in sets.items()}
 
     rules = rules_for(CONFIG["sets"][next(iter(sets))])
-    f |= changed(pool, rules) | refusals(sets) | objections(pool) | correction(pool, fixed)
+    f |= changed(pool, rules) | refusals(sets) | objections(pool) | correction(sets, fixed)
     f |= sides("judged_verdict", main_comparison(relabel(pool), CONFIG["sets"][next(iter(sets))], "verdict")) if "verdict" in rules else {}
     f |= {"readings": len(other), "readings_both": sum(all(x and x[3] for x in found) for found in other.values())}
     for key, x in zip(("p1", "p2"), other[readings.UNANSWERED]):

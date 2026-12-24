@@ -25,6 +25,7 @@ from charts import NAMES
 Row = tuple[str, str, float]  # set, task, gate minus base
 FIRST = RESULTS / "first-freeze.jsonl"
 UNANSWERED = "a solution that never came lets the work through"
+UNFINISHED = "mbpp-739__qwen3-coder-30b-a3b-instruct__r0"  # differs from the reference on inputs that its grader never reached (PROTOCOL.md)
 
 
 def without_an_answer(arms: dict) -> bool:
@@ -33,7 +34,8 @@ def without_an_answer(arms: dict) -> bool:
 
 
 def does_not_load(u: dict) -> bool:
-    """A program that fails before any input runs: it does not load, or lacks what the task asks for."""
+    """A function that fails before any input runs: it does not load, or lacks what the task asks for. A program that reads
+    standard input runs inside the case, so it is never marked like this."""
     return any(c["got"]["state"] == "load_error" for arms in u["attempts"] for a in arms.values() if isinstance(a, dict) for c in a.get("cases", []))
 
 
@@ -114,12 +116,14 @@ def last_correction(group: list[str]) -> dict[str, tuple]:
     a program that does not load counted as only too slow, and no case could reject it."""
     units, spec = [u for name in group for u in load(name)], CONFIG["sets"][group[0]]
     dead = {(u["set"], u["run"]) for u in units if does_not_load(u)}
-    good, gate = rows(units, spec, ("pass",)), rules_for(spec)[GATE]
+    good, bad, gate = rows(units, spec, ("pass",)), rows(units, spec, ("fail",)), rules_for(spec)[GATE]
+    unfinished = rows([u for u in units if u["run"] == UNFINISHED], spec, ("timeout",))
     lets_them_through = lambda u: (lambda arms: False) if (u["set"], u["run"]) in dead else gate  # noqa: E731
     return {
-        "labels and rule corrected, the main result": (good, rows(units, spec, ("fail",)), planned),
+        "labels and rule corrected, the main result": (good, bad, planned),
         "only the labels corrected": (good, [r for u in units for r in rows([u], spec, ("fail",), rule=lets_them_through(u))], planned),
         "nothing corrected": (good, rows([u for u in units if (u["set"], u["run"]) not in dead], spec, ("fail",)), planned),
+        **({"one more slow program counted as wrong": (good, bad + unfinished, planned)} if unfinished else {}),
     }
 
 

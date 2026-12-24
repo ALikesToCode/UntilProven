@@ -214,10 +214,13 @@ so the report shows the main comparison with both, with only the first, and with
 source had never been asked about these cases, so 43 answers are new: 32 from Claude Haiku 5.5, 1 from GLM-5.3 and 10 from
 the two judges of `evalplus`. Each came at the first try.
 
-Two checks say that nothing else is affected. Every named case of every set ran again with the new code, and apart from
+Two checks say what else is affected. Every named case of every set ran again with the new code, and apart from
 these four programs the outcomes are the stored ones. Two programs that need about six seconds ran out of time while the
 machine was busy, and gave the stored outcome when they ran alone. And the other 28 programs labelled "only too slow" ran
-on every hidden test, also on those the grader had skipped. None gave a wrong result or an error.
+on every hidden test, also on those the grader had skipped. 27 gave no wrong result and no error. One, `mbpp-739` by
+Qwen3 Coder, gives another number than the reference on nine inputs that the grader did not reach in its 60 seconds. There
+the program is right and the reference rounds. It keeps the label that the grader gave it, and the report shows what
+counting it as wrong work would change.
 
 Programs that read standard input had 7 seconds for a case and not 8, since the first freeze (`inside/probe.py`).
 
