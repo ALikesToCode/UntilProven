@@ -214,7 +214,7 @@ It prints one JSON object with `confirmed`, a `reason`, the commit and both runs
 untilproven reject EVIDENCE_ID --reason "The command \"node app.cjs 8 5\" should print \"13\". The work prints \"85\"."
 ```
 
-The agent can read the reason, so use a case you can give away. Blanks at the end of a line don't count. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
+The agent can read the reason, so use a case you can give away. Blanks at the end of a line don't count. Only UTF-8 text can match, so a run that prints anything else has the `stdout` `null` and counts as wrong. To check a picture or an archive, print a checksum with `sh -c 'node app.cjs | sha256sum'`. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
 
 This needs work you can run on an input whose result the task settles. It says nothing about a layout, a refactoring or a migration. Your solution can also share your own misreading of the task.
 

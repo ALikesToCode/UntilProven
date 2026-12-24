@@ -47,7 +47,7 @@ async function openSandbox(files: SelectedFile[], command: string[]) {
   }
 }
 
-/** One offline run of a command against files held in memory. */
+/** One offline run of a command against files held in memory. It returns the bytes, because decoding can lose some. */
 export async function runOffline(files: SelectedFile[], command: string[]) {
   if (process.platform !== 'linux') throw new PodError('invalid', 'The offline sandbox requires Linux and Bubblewrap.');
   const child = await openSandbox(files, command);
@@ -69,7 +69,7 @@ export async function runOffline(files: SelectedFile[], command: string[]) {
       if (captured > 1024 * 1024) stop(limit);
       else chunks.push(chunk);
     });
-    return () => Buffer.concat(chunks).toString('utf8');
+    return () => Buffer.concat(chunks);
   };
   const stdout = output(1);
   const stderr = output(2);
@@ -89,7 +89,7 @@ export async function runOffline(files: SelectedFile[], command: string[]) {
   }
   if (failure) throw failure;
   // Only Bubblewrap's status pipe can tell us that exec succeeded. The program owns stderr.
-  const last = status().trim().split('\n').at(-1);
+  const last = status().toString('utf8').trim().split('\n').at(-1);
   if (child.exitCode === null || !last || JSON.parse(last)?.['exit-code'] !== child.exitCode) {
     throw new PodError('invalid', 'Bubblewrap could not run the command. Check namespace permissions and the executable under /usr/bin.');
   }
@@ -102,5 +102,6 @@ export async function isolate(cwd: string, paths: string[], command: string[], p
     throw new PodError('invalid', 'Use isolate --allow PATH [--allow PATH] [--commit SHA] -- COMMAND [ARGS].');
   }
   const { commit, files } = readSelection(cwd, paths, pin);
-  return { commit, ...await runOffline(files, command) };
+  const { exitCode, stdout, stderr } = await runOffline(files, command);
+  return { commit, exitCode, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8') };
 }

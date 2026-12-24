@@ -7,7 +7,7 @@ import { EXIT, run } from '../src/local/cli';
 import { git } from './helpers/git';
 import { sandboxWorks } from './helpers/sandbox';
 
-const printed = (stdout: string, exitCode = 0): Outcome => ({ exitCode, stdout, stderr: '' });
+const printed = (stdout: string | null, exitCode = 0): Outcome => ({ exitCode, stdout, stderr: '' });
 
 describe('what an objection has to prove', () => {
   const command = ['node', 'sum.cjs', '8', '5'];
@@ -32,6 +32,13 @@ describe('what an objection has to prove', () => {
     for (const other of ['a\n b', 'a b', 'A\nb', 'a\n\nb']) {
       expect(judge('a\nb', command, printed(other), printed('a\nb\n')).confirmed, other).toBe(true);
     }
+  });
+
+  it('never takes output that is not text for the expected output', () => {
+    const other = judge('\ufffd', command, printed(null), printed('\ufffd'));
+    expect(other.confirmed).toBe(true);
+    expect(other.reason).toContain('The work prints something that is not UTF-8 text.');
+    expect(judge('\ufffd', command, printed('85'), printed(null)).confirmed).toBe(false);
   });
 
   it('quotes and cuts what a program printed, so the reason fits a rejection', () => {
@@ -108,6 +115,14 @@ describe('untilproven challenge', () => {
     }
   });
 
+  it('refuses an expected output that is not text', async () => {
+    writeFileSync(join(cwd, 'expected.txt'), Buffer.from([0xff]));
+    const result = await challenge('own.sh');
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain('expected.txt is not UTF-8 text');
+    expect(result.out).toBe('');
+  });
+
   it('says on another system that the sandbox needs Linux', async () => {
     const here = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { ...here, value: 'darwin' });
@@ -144,6 +159,21 @@ describe('untilproven challenge', () => {
       expect(result.code, solution).toBe(EXIT.notProven);
       expect(JSON.parse(result.out).reason).toContain("doesn't confirm");
     }
+  });
+
+  it.runIf(sandboxWorks())('tells other bytes from the text they would be decoded to', async () => {
+    writeFileSync(join(cwd, 'expected.txt'), '\ufffd');
+    writeFileSync(join(cwd, 'sum.sh'), "printf '\\200'\n");
+    git(cwd, 'commit', '--quiet', '-am', 'Print a byte that is not text');
+    writeFileSync(join(cwd, 'own.sh'), "printf '\\357\\277\\275'\n");
+    const wrong = await challenge('own.sh');
+    expect(wrong.code, wrong.err || wrong.out).toBe(EXIT.ok);
+    expect(JSON.parse(wrong.out)).toMatchObject({ confirmed: true, work: { exitCode: 0, stdout: null }, solution: { stdout: '\ufffd' } });
+    writeFileSync(join(cwd, 'expected.txt'), '13\n');
+    writeFileSync(join(cwd, 'own.sh'), "printf '\\377'\n");
+    const unproven = await challenge('own.sh');
+    expect(unproven.code).toBe(EXIT.notProven);
+    expect(JSON.parse(unproven.out)).toMatchObject({ confirmed: false, solution: { exitCode: 0, stdout: null } });
   });
 
   it.runIf(sandboxWorks())('takes work that floods its output as a wrong result', async () => {

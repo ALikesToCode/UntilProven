@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,7 +7,12 @@ import { LimitError, runOffline } from './isolate';
 import { readSelection, SelectedFile } from './isolated-files';
 
 /** What one run of the command gave, or null when it broke the time or output limit. */
-export type Outcome = { exitCode: number; stdout: string; stderr: string } | null;
+export type Outcome = {
+  exitCode: number;
+  /** Null when the program printed anything but UTF-8 text, because different bytes can decode to the same text. */
+  stdout: string | null;
+  stderr: string;
+} | null;
 
 export interface Challenge {
   commit: string;
@@ -21,7 +27,7 @@ export interface Challenge {
 
 export interface Objection {
   allow: string[];
-  /** A file with the output that the task requires for this command. */
+  /** A file with the output that the task requires for this command, as UTF-8 text. */
   expect: string;
   /** PATH=FILE: the committed path, and the file of the separate solution that takes its place. */
   solutions: string[];
@@ -33,7 +39,9 @@ const QUOTED = 300;
 
 /** Blanks at the end of a line or of the whole output are not worth a rejection. */
 const tidy = (text: string): string => text.trimEnd().split('\n').map((line) => line.trimEnd()).join('\n');
-const gives = (run: Outcome, expected: string): boolean => run?.exitCode === 0 && tidy(run.stdout) === tidy(expected);
+const gives = (run: Outcome, expected: string): boolean =>
+  run?.exitCode === 0 && run.stdout !== null && tidy(run.stdout) === tidy(expected);
+const asText = (bytes: Buffer): string | null => (isUtf8(bytes) ? bytes.toString('utf8') : null);
 
 /** Quoted and cut, because what a program prints is untrusted text. */
 function quote(text: string): string {
@@ -43,7 +51,8 @@ function quote(text: string): string {
 
 function said(run: Outcome): string {
   if (!run) return 'gives no result within 60 seconds and 1 MiB of output';
-  return run.exitCode === 0 ? `prints ${quote(run.stdout)}` : `ends with exit code ${run.exitCode}`;
+  if (run.exitCode !== 0) return `ends with exit code ${run.exitCode}`;
+  return run.stdout === null ? 'prints something that is not UTF-8 text' : `prints ${quote(run.stdout)}`;
 }
 
 /** An objection holds only when the work gives another result and the separate solution gives the claimed one. */
@@ -83,7 +92,8 @@ function swap(cwd: string, files: SelectedFile[], solutions: string[]): { files:
 
 async function attempt(files: SelectedFile[], command: string[]): Promise<Outcome> {
   try {
-    return await runOffline(files, command);
+    const { exitCode, stdout, stderr } = await runOffline(files, command);
+    return { exitCode, stdout: asText(stdout), stderr: stderr.toString('utf8') };
   } catch (error) {
     if (error instanceof LimitError) return null;
     throw error;
@@ -92,7 +102,10 @@ async function attempt(files: SelectedFile[], command: string[]): Promise<Outcom
 
 /** Test one objection by machine. It reads and writes no store, and a person still gives the verdict. */
 export async function challenge(cwd: string, objection: Objection): Promise<Challenge> {
-  const expected = read(cwd, objection.expect).toString('utf8');
+  const expected = asText(read(cwd, objection.expect));
+  if (expected === null) {
+    throw new PodError('invalid', `${objection.expect} is not UTF-8 text. For other output, let the command print a checksum and expect that.`);
+  }
   const { commit, files } = readSelection(cwd, objection.allow, objection.commit);
   const own = swap(cwd, files, objection.solutions);
   const work = await attempt(files, objection.command);
