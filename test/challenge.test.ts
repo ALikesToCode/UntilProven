@@ -15,6 +15,7 @@ describe('what an objection has to prove', () => {
   it('holds only when the work differs and the separate solution gives the claimed output', () => {
     expect(judge('13\n', command, printed('85\n'), printed('13\n')).confirmed).toBe(true);
     expect(judge('13\n', command, printed('13\n'), undefined).confirmed).toBe(false);
+    expect(judge('13\n', command, printed('13\n'), printed('13\n')).confirmed).toBe(false);
     expect(judge('13\n', command, printed('85\n'), printed('85\n')).confirmed).toBe(false);
     expect(judge('13\n', command, printed('85\n'), printed('14\n')).confirmed).toBe(false);
   });
