@@ -10,6 +10,8 @@ const BOOLEAN_FLAGS = new Set(['json', 'all', 'closed', 'in-progress', 'hook', '
 const VALUE_FLAGS = new Set([
   'allow',
   'commit',
+  'expect',
+  'solution',
   'dir',
   'as',
   'project',

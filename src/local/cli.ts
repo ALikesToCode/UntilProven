@@ -10,6 +10,7 @@ import { ContractView, CriterionView } from '../services/view';
 import { HOME, LEGACY_HOME, LocalApp, inspectWorkspaceDir, locateRoot, openLocal } from './app';
 import { Args, UsageError, flag, has, need, onOff, parse } from './args';
 import { AuditFinding, auditLocalStore } from './audit';
+import { challenge } from './challenge';
 import { reviseCriterion } from './criteria';
 import { runDemo } from './demo';
 import { StoreError } from './file-store';
@@ -626,7 +627,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.out(JSON.stringify(result));
       return result.exitCode === 0 ? EXIT.ok : EXIT.notProven;
     }
-    if (has(args, 'allow') || has(args, 'commit')) throw new UsageError('Only isolate takes --allow and --commit.');
+    if (command === 'challenge') {
+      const once = ['commit', 'expect'].every((name) => (args.flags.get(name)?.length ?? 0) <= 1);
+      const known = [...args.flags.keys()].every((key) => ['allow', 'commit', 'expect', 'solution', 'json'].includes(key));
+      const [allow, expect, solutions] = [args.flags.get('allow'), flag(args, 'expect'), args.flags.get('solution')];
+      if (!once || !known || args.positional.length !== 1 || !allow || !expect || !solutions || !args.rest.length) {
+        throw new UsageError('Use challenge --allow PATH [--allow PATH] [--commit SHA] --expect FILE --solution PATH=FILE -- COMMAND [ARGS].');
+      }
+      const result = await challenge(io.cwd, { allow, expect, solutions, command: args.rest, commit: flag(args, 'commit') });
+      io.out(JSON.stringify(result));
+      return result.confirmed ? EXIT.ok : EXIT.notProven;
+    }
+    if (['allow', 'commit', 'expect', 'solution'].some((name) => has(args, name))) {
+      throw new UsageError('Only isolate and challenge take --allow and --commit, and only challenge takes --expect and --solution.');
+    }
     if (command !== 'criterion' && (has(args, 'replace') || has(args, 'retire'))) {
       throw new UsageError('Only criterion takes --replace or --retire.');
     }

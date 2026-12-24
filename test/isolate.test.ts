@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT, run } from '../src/local/cli';
 import { parseTestCounts } from '../src/local/test-counts';
 import { git } from './helpers/git';
+import { sandboxWorks } from './helpers/sandbox';
 
 describe('offline checks of selected committed files', () => {
   let cwd: string;
@@ -74,12 +75,6 @@ describe('offline checks of selected committed files', () => {
     }
   });
 
-  function supported() {
-    return process.platform === 'linux' && existsSync('/usr/bin/bwrap') &&
-      spawnSync('/usr/bin/bwrap', ['--unshare-all', '--unshare-user', '--disable-userns', '--new-session',
-        '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64', '--', '/usr/bin/true']).status === 0;
-  }
-
   it.runIf(process.platform === 'linux')('reports an exhausted descriptor limit without running the command or printing its arguments', () => {
     for (let i = 0; i < 80; i++) writeFileSync(join(cwd, 'src', String(i)), 'abc');
     git(cwd, 'add', 'src');
@@ -115,7 +110,7 @@ od -An -t u1 -N 2 bundle/bytes
     git(cwd, 'add', 'bundle');
     git(cwd, 'commit', '--quiet', '-m', 'Include an executable and binary input');
     const result = await cli(['isolate', '--allow', 'bundle', '--', './bundle/check']);
-    if (!supported()) {
+    if (!sandboxWorks()) {
       expect(result.code).toBe(EXIT.error);
       expect(result.out).toBe('');
       return;
@@ -148,7 +143,7 @@ od -An -t u1 -N 2 bundle/bytes
     `;
     const flags = ['isolate', '--allow', 'src', '--commit', head, '--'];
     const result = await cli([...flags, 'sh', '-c', script, 'check', join(cwd, 'src-other.txt')], join(cwd, 'src'));
-    if (!supported()) {
+    if (!sandboxWorks()) {
       expect(result.code).toBe(EXIT.error);
       expect(result.err).toMatch(/Linux|Bubblewrap|namespace/i);
       expect(result.out).toBe('');

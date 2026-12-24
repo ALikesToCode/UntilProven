@@ -74,6 +74,7 @@ If you commit `.untilproven/` with the code, a pull request shows who accepted w
 | `untilproven criterion POD-1 --retire ID` | Retires a requirement while keeping its history. Remove the corresponding line from the task file first |
 | `untilproven review [KEY] [--base REF]` | The evidence that waits for a verdict, with git commit/tree checks and changed test files vs `--base` |
 | `untilproven isolate --allow PATH [--allow PATH] [--commit SHA] -- <cmd...>` | Runs a command offline against selected committed files on Linux. Returns JSON without changing the store |
+| `untilproven challenge --allow PATH [--commit SHA] --expect FILE --solution PATH=FILE -- <cmd...>` | Tests a reviewer's objection the same way. Exit 0 when the work fails the case and a separate solution passes it |
 | `untilproven verify KEY CRITERION_ID [--kind test_run\|build] [--key KEY] [--sign-key PATH] -- <cmd...>` | Runs a check command independently without persisting raw output, test names, fixtures, or command arguments |
 | `untilproven pipeline-key PROJECT create\|status\|revoke` | Creates, inspects or revokes the project's pipeline receipt key |
 | `untilproven receipt [--key KEY] --file PATH` | Ingests a pipeline receipt JSON using the project's pipeline key |
@@ -187,6 +188,37 @@ untilproven verify POD-1 CRITERION_ID --kind test_run -- node --test --test-repo
 ```
 
 `isolate` prints one JSON object containing `commit`, `exitCode`, `stdout` and `stderr`. Treat these streams as untrusted data. The command exits 0 on success, 1 for a failed program and 2 for a setup or execution error. The limits are 4096 files, 32 MiB of source, 64 MiB of temporary space, 60 seconds and 1 MiB across both output streams. Select fewer files if the runner reaches its open file limit. A successful exit records no approval.
+
+## Check an objection before it holds up the work
+
+A reviewer who has to be convinced also turns correct work away. With `challenge` an objection counts only when a run shows the mistake. The reviewer brings the output the task requires for one command, and a separate solution to the task.
+
+Write that solution in a fresh context, from the task text alone. Whoever writes it must not have seen the work, or it repeats the work's reading of the task.
+
+```sh
+untilproven challenge --commit "$REVIEW_COMMIT" --allow app.cjs \
+  --expect /checks/expected.txt --solution app.cjs=/checks/own-app.cjs -- node app.cjs 8 5
+```
+
+The command runs in the same offline sandbox as `isolate`, with the same limits. It runs on the committed files first and then with your solution in the place of `app.cjs`.
+
+| The work | Your solution | Answer |
+| --- | --- | --- |
+| Prints the expected output | Doesn't run | Exit 1. The case shows no mistake |
+| Prints something else, fails, or breaks a limit | Prints the expected output | Exit 0. The objection is confirmed |
+| Prints something else, fails, or breaks a limit | Doesn't print it either | Exit 1. Check the expected output |
+
+It prints one JSON object with `confirmed`, a `reason`, the commit and both runs, and it changes no store. A person decides what follows. To hold the work up, copy the reason:
+
+```sh
+untilproven reject EVIDENCE_ID --reason "The command \"node app.cjs 8 5\" should print \"13\". The work prints \"85\"."
+```
+
+The agent can read the reason, so use a case you can give away. Blanks at the end of a line and empty lines at the end don't count. Only UTF-8 text can match, so a run that prints anything else has the `stdout` `null` and counts as wrong. To check a picture or an archive, print a checksum with `sh -c 'node app.cjs | sha256sum'`. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
+
+This needs work you can run on an input whose result the task settles. It says nothing about a layout, a refactoring or a migration. Your solution can also share your own misreading of the task. A committed file that you select and don't replace runs beside your solution too, so select as few as the command needs.
+
+The [study of refusals](../study/burden-of-proof/REPORT.md) measured this step with a model as the reviewer. The separate solution dropped 80 of 187 wrong cases and kept 399 of 410 right ones. The other 107 wrong cases passed. There, one model wrote both the case and the solution, and it can misread a task twice in the same way. Taken as a whole, the gate did no better than asking the same model plainly whether the work is right. What `challenge` adds is an objection that anybody can run again.
 
 ## Run an independent check
 
