@@ -224,6 +224,13 @@ counting it as wrong work would change.
 
 Programs that read standard input had 7 seconds for a case and not 8, since the first freeze (`inside/probe.py`).
 
-**24 December 2026, after the results were read.** A review of that correction found that its second point went too far. A
-case whose own code is broken could count against a program that does not load. Now it does not (`inside/probe.py`). No case of
-this study is like that. Every case against the four programs still counts, and no number changes.
+**24 December 2026, after the results were read.** A review of that correction found that its second point went too far,
+and a second review found that my first repair missed some cases. A program that does not load, or hangs while loading,
+fails before the case runs. So a case whose own code is broken could count against it. Now such a case also runs with a
+stand-in for the function (`inside/probe.py`). It counts when it gets as far as calling the function and has a line that
+sets its result. A fault that shows only after the call stays unseen. Under `hunt, solve` it does no harm, because the
+second solution runs into it too.
+
+No number changes. All 129 cases against the four programs give a value on the reference solution, and all of them still
+count. I also broke the program of every other stored case that calls a function. The check then counted the 13,547 cases
+that had run against the real program, and none of the 10 that had failed by their own fault.

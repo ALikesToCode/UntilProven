@@ -9,7 +9,6 @@ the task asks for, named in `needs`) or probe_error (the case itself is broken).
 is the claimed one.
 """
 
-import ast
 import contextlib
 import io
 import json
@@ -17,6 +16,7 @@ import os
 import resource
 import signal
 import subprocess
+import symtable
 import sys
 
 sys.path.insert(0, "/inside")
@@ -88,15 +88,31 @@ def check_needs(space):
         raise TypeError(f"'{method or name}' is not a function")
 
 
-def shows_something(call):
-    """Can this case say anything about a submission that does not load? Its own code has to parse, to use what the task
-    asks for and to leave a result. When the submission loads, running the case tells."""
+class Called(BaseException):
+    pass
+
+
+def reaches_the_call(call, space):
+    """Can this case say anything about a submission that does not load? It runs with a stand-in for what the task asks for,
+    has to get as far as calling it, and needs a line that sets `result`. A fault that shows only after the call stays unseen."""
+    name, _, method = payload.get("needs", "").partition(".")
+    calls = []
+
+    def stand_in(*_, **__):
+        calls.append(True)
+        raise Called()
+
+    if name:
+        with contextlib.suppress(BaseException):
+            signal.alarm(limit)
+            exec(compile(call, "<case>", "exec"), {**space, name: type(name, (), {method: stand_in}) if method else stand_in})
+        signal.alarm(0)
+        if not calls:
+            return False
     try:
-        names = [node for node in ast.walk(ast.parse(call)) if isinstance(node, ast.Name)]
-    except (SyntaxError, ValueError):
+        return symtable.symtable(call, "<case>", "exec").lookup("result").is_assigned()
+    except (KeyError, SyntaxError, ValueError):
         return False
-    needed = payload.get("needs", "").partition(".")[0]
-    return any(n.id == "result" and isinstance(n.ctx, ast.Store) for n in names) and (not needed or any(n.id == needed for n in names))
 
 
 def outcome(case, space):
@@ -134,7 +150,7 @@ def matches(claim, record, value):
 records = []
 for case in payload["probes"]:
     space = {"__name__": "solution"}
-    value = None
+    value, loaded = None, False
     if kind == "files":
         for name in [n for n, module in sys.modules.items() if getattr(module, "__file__", None) in own]:
             del sys.modules[name]
@@ -147,14 +163,16 @@ for case in payload["probes"]:
                 space.pop("result", None)
             if kind == "stdin":
                 space["run"] = run_program
+            loaded = True
             record, value = outcome(case, space)
         except Timeout:
             record = {"state": "timeout", "repr": f"no result after {limit} s"}
         except BaseException as e:
-            state = "load_error" if shows_something(case["call"]) else "probe_error"
-            record = {"state": state, "repr": f"{type(e).__name__}: {str(e)[:300]}"}
+            record = {"state": "load_error", "repr": f"{type(e).__name__}: {str(e)[:300]}"}
         finally:
             signal.alarm(0)
+        if not loaded and not reaches_the_call(case["call"], space):
+            record["state"] = "probe_error"
         verdict = matches(case["expected"], record, value) if case.get("expected") is not None else False
     records.append({**record, "is_expected": bool(verdict), "bad_expected": verdict is None})
 print("\n" + json.dumps(records), file=real_stdout)

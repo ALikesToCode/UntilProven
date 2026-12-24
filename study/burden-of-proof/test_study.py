@@ -124,11 +124,17 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(probed(named("x = 1\n", "sum"), ("result = sum(1, 2)", "3")), [broken])  # a name that Python itself has
         self.assertEqual(probed(named(good), ("result = f(1)", "1"), ("result = undefined", "1")), [("value", False), ("probe_error", False)])
         self.assertEqual(probed(named("f = 42\n"), ("result = f(1)", "1")), [broken])  # the name is there, the function is not
-        for call in ("result = = f(1)", "# result\nx = f(1)", "result = undefined", "result = 1"):  # these show nothing about any submission
-            self.assertEqual(probed(named(good + "STATUS: DONE\n"), (call, "2")), [("probe_error", False)])
+        dead = named(good + "STATUS: DONE\n")
+        for call in ("x = f(1)\nresult = x", "result = [f(x) for x in (1, 2)]", "try:\n    result = f(-1)\nexcept:\n    result = None"):
+            self.assertEqual(probed(dead, (call, "2")), [broken])
+        # These would show nothing about a submission that loads: they fail before the call, never call f, or leave no result.
+        for call in ("result = = f(1)", "CASE\nresult = f(1)", "result = f(undefined)", "result = 1", "f = 1\nresult = 2", "# result\nx = f(1)", "def g():\n    result = f(1)", "def g():\n    result = f(1)\ng()"):
+            self.assertEqual((call, probed(dead, (call, "2"))), (call, [("probe_error", False)]))
+        self.assertEqual(probed(named("while True: pass\n"), ("result = f(1)", "2"), ("CASE\nresult = f(1)", "2")), [("timeout", True), ("probe_error", False)])
         method = "class Solution:\n    def add(self, x):\n        return x + 1\n"
         for needs, wanted in (("Solution.add", ("value", False)), ("Solution.sub", broken), ("Other.add", broken)):
-            self.assertEqual(probed(named(method, needs), (f"result = {needs.partition('.')[0]}().add(1)", "2")), [wanted])
+            self.assertEqual(probed(named(method, needs), (f"result = {needs.replace('.', '().')}(1)", "2")), [wanted])
+        self.assertEqual(probed(named(method, "Solution.sub"), ("result = Solution().add(1)", "3")), [("probe_error", False)])  # not what the task asks for
         files = {"kind": "files", "files": {"m.py": "def add(x):\n    return x +\n"}}
         self.assertEqual(probed(files, ("from m import add\nresult = add(1)", "2"), ("result = = 1", "1")), [("raised", True), ("probe_error", False)])
 
