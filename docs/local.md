@@ -214,9 +214,9 @@ It prints one JSON object with `confirmed`, a `reason`, the commit and both runs
 untilproven reject EVIDENCE_ID --reason "The command \"node app.cjs 8 5\" should print \"13\". The work prints \"85\"."
 ```
 
-The agent can read the reason, so use a case you can give away. Blanks at the end of a line don't count. Only UTF-8 text can match, so a run that prints anything else has the `stdout` `null` and counts as wrong. To check a picture or an archive, print a checksum with `sh -c 'node app.cjs | sha256sum'`. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
+The agent can read the reason, so use a case you can give away. Blanks at the end of a line and empty lines at the end don't count. Only UTF-8 text can match, so a run that prints anything else has the `stdout` `null` and counts as wrong. To check a picture or an archive, print a checksum with `sh -c 'node app.cjs | sha256sum'`. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
 
-This needs work you can run on an input whose result the task settles. It says nothing about a layout, a refactoring or a migration. Your solution can also share your own misreading of the task.
+This needs work you can run on an input whose result the task settles. It says nothing about a layout, a refactoring or a migration. Your solution can also share your own misreading of the task. A committed file that you select and don't replace runs beside your solution too, so select as few as the command needs.
 
 The [study of refusals](../study/burden-of-proof/REPORT.md) measured this step with a model as the reviewer. The separate solution dropped 80 of 187 wrong cases and kept 399 of 410 right ones. The other 107 wrong cases passed. There, one model wrote both the case and the solution, and it can misread a task twice in the same way. Taken as a whole, the gate did no better than asking the same model plainly whether the work is right. What `challenge` adds is an objection that anybody can run again.
 
