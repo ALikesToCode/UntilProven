@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Who is right? Twenty disputed cases</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#ffffff, #161616);
+  --panel: light-dark(#f5f5f4, #212121);
+  --ink: light-dark(#191919, #efefef);
+  --soft: light-dark(#5c5c5c, #b0b0b0);
+  --edge: light-dark(#8a8a8a, #7c7c7c);
+  --hair: light-dark(#dcdcdc, #3a3a3a);
+  --accent: light-dark(#1b64be, #84b9f3);
+  --on-accent: light-dark(#ffffff, #0e2440);
+  accent-color: var(--accent);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .75rem; text-wrap: balance; }
+h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+p { margin: 0 0 .75rem; max-width: 65ch; }
+.soft { color: var(--soft); }
+pre { background: var(--panel); border-radius: .5rem; padding: .85rem 1rem; margin: 0 0 .75rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.task { border: 1px solid var(--hair); border-radius: .5rem; padding: 1rem 1rem .25rem; }
+.task p { white-space: pre-wrap; overflow-wrap: anywhere; }
+fieldset { border: 0; padding: 0; margin: 1.75rem 0 0; }
+legend { font-weight: 600; font-size: 1.05rem; padding: 0; margin-bottom: .6rem; }
+.choice { display: grid; grid-template-columns: auto 1fr; gap: .1rem .75rem; align-items: start; border: 1px solid var(--edge); border-radius: .5rem; padding: .75rem 1rem; margin-bottom: .5rem; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--accent); outline: 1px solid var(--accent); }
+.choice input { inline-size: 1.15rem; block-size: 1.15rem; margin: .2rem 0 0; }
+.choice code { grid-column: 2; font: .9rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+label.note { display: block; margin-top: 1rem; font-weight: 600; }
+textarea, input[type=text] { width: 100%; margin-top: .35rem; padding: .6rem .7rem; border: 1px solid var(--edge); border-radius: .4rem; background: var(--page); color: inherit; font: inherit; }
+.row { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; align-items: center; }
+button { font: inherit; font-weight: 600; min-block-size: 2.75rem; padding: .5rem 1.15rem; border-radius: .5rem; border: 1px solid var(--edge); background: transparent; color: var(--ink); cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+h1:focus { outline: none; } /* it takes the focus so that screen readers start here, and it is no control */
+:where(a:any-link, button, input, textarea):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+progress { inline-size: 100%; block-size: .4rem; margin: 0 0 1.25rem; }
+table { border-collapse: collapse; margin: .5rem 0 1rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: start; padding: .4rem 1.25rem .4rem 0; border-bottom: 1px solid var(--hair); }
+.error { color: light-dark(#a11d1e, #ff9a9a); font-weight: 600; }
+footer { margin-top: 3rem; border-top: 1px solid var(--hair); padding-top: 1rem; font-size: .875rem; color: var(--soft); }
+</style>
+</head>
+<body>
+<main>
+<div id="view"></div>
+<p id="status" role="status" class="error"></p>
+<footer>
+<p>The task texts come from the UntilProven benchmark (MIT), HumanEval (MIT) and MBPP (CC BY 4.0). Everything stays in this browser until you download it.</p>
+</footer>
+</main>
+<script>
+const cases = /*CASES*/[];
+const KEY = 'burden-of-proof-audit-v1';
+const view = document.getElementById('view');
+const status = document.getElementById('status');
+const CHOICES = [['a', 'Result A'], ['b', 'Result B'], ['neither', 'Neither of them'], ['unclear', 'The task doesn’t settle it']];
+let state = { at: -1, name: '', answers: {} };
+try { state = Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* private mode or a local file: progress is not kept */ }
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* see above */ } };
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+/** Task texts are Markdown with code fences. Everything goes in as text, never as HTML. */
+function textOf(source) {
+  return source.split(/^```\w*\n([\s\S]*?)^```$/m).map((part, n) => n % 2 ? el('pre', {}, part.trim()) : part.trim() ? el('p', {}, part.trim()) : '').filter(Boolean);
+}
+function show(...nodes) {
+  status.textContent = '';
+  view.replaceChildren(...nodes);
+  const heading = view.querySelector('h1');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  scrollTo(0, 0);
+}
+function go(at) { state.at = at; keep(); render(); }
+
+function start() {
+  document.title = 'Who is right? Twenty disputed cases';
+  const begun = Object.keys(state.answers).length;
+  show(
+    el('h1', {}, 'Who is right?'),
+    el('p', {}, `A coding agent finished a task. A reviewer named an input and said which result the task requires. The agent’s code gave another one. In each of these ${cases.length} cases, please decide which result is right.`),
+    el('p', {}, 'You see the task, the input and the two results in random order. You won’t see whose is whose until the end. Some of these agents passed every hidden test and some did not.'),
+    el('p', {}, 'It takes about 20 minutes. Please use only the task text and your own head or Python, no AI model. If you can’t tell, say so. That answer is useful too.'),
+    el('div', { className: 'row' }, el('button', { className: 'main', type: 'button', onclick: () => go(Math.min(begun, cases.length - 1)) }, begun ? 'Continue' : 'Start')),
+  );
+}
+function one(n) {
+  const c = cases[n], given = state.answers[c.id] || {};
+  document.title = `Case ${n + 1} of ${cases.length} | Who is right?`;
+  const form = el('form', { noValidate: true });
+  const set = el('fieldset', {}, el('legend', {}, 'Which result does the task require?'));
+  for (const [value, words] of CHOICES) {
+    const radio = el('input', { type: 'radio', name: 'choice', value, checked: given.pick === value, required: true });
+    const label = el('label', { className: 'choice' }, radio, el('span', {}, words));
+    if (value in c) label.append(el('code', {}, c[value]));
+    set.append(label);
+  }
+  const note = el('textarea', { name: 'note', rows: 2, value: given.note || '' });
+  const back = el('button', { type: 'button', onclick: () => go(n - 1) }, 'Back');
+  form.append(set, el('label', { className: 'note' }, 'Why? (optional)', note),
+    el('div', { className: 'row' }, el('button', { className: 'main', type: 'submit' }, n + 1 < cases.length ? 'Save and go on' : 'Save and finish'), back));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const pick = new FormData(form).get('choice');
+    if (!pick) { status.textContent = 'Please choose one of the four answers.'; form.querySelector('input').focus(); return; }
+    state.answers[c.id] = { pick, note: note.value.trim() };
+    go(n + 1);
+  });
+  const bar = el('progress', { max: cases.length, value: n });
+  bar.setAttribute('aria-label', 'Progress');
+  show(el('h1', {}, `Case ${n + 1} of ${cases.length}`), bar,
+    el('h2', {}, 'The task'), el('div', { className: 'task' }, ...textOf(c.text)),
+    el('h2', {}, 'The input'), el('pre', {}, c.call), form);
+}
+function result() {
+  return {
+    format: 'burden-of-proof-audit/1', name: state.name, finished: new Date().toISOString(),
+    answers: cases.map((c) => {
+      const given = state.answers[c.id] || {};
+      return { id: c.id, choice: c.whose[given.pick] || given.pick || null, note: given.note || '', right: c.right, work: c.work };
+    }),
+  };
+}
+function end() {
+  document.title = 'Your answers | Who is right?';
+  const rows = result().answers, count = (work, choice) => rows.filter((r) => r.work === work && r.choice === choice).length;
+  const table = el('table', {}, el('thead', {}, el('tr', {}, ...['You say', 'Work that passed the hidden tests', 'Work that failed them'].map((t) => el('th', { scope: 'col' }, t)))),
+    el('tbody', {}, ...[['reviewer', 'the reviewer is right'], ['submission', 'the agent’s code is right'], ['neither', 'neither is right'], ['unclear', 'the task doesn’t settle it']].map(([k, words]) =>
+      el('tr', {}, el('th', { scope: 'row' }, words), el('td', {}, String(count('pass', k))), el('td', {}, String(count('fail', k)))))));
+  const settled = rows.filter((r) => ['reviewer', 'submission'].includes(r.choice) && ['reviewer', 'submission'].includes(r.right));
+  const same = settled.filter((r) => r.choice === r.right).length;
+  const name = el('input', { type: 'text', value: state.name, autocomplete: 'name', oninput: () => { state.name = name.value.trim(); keep(); } });
+  const save = el('button', { className: 'main', type: 'button', onclick: () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result(), null, 1)], { type: 'application/json' }));
+    el('a', { href: url, download: 'audit-answers.json' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } }, 'Download my answers');
+  show(el('h1', {}, 'Thank you. Here is what you decided'), table,
+    el('p', {}, `The study settled these cases with solutions it trusts. You agree with them in ${same} of the ${settled.length} cases that both of you settled. Where you don’t, one of us is wrong, and I’d like to know why.`),
+    el('label', { className: 'note' }, 'Name to credit (optional)', name),
+    el('div', { className: 'row' }, save, el('button', { type: 'button', onclick: () => go(cases.length - 1) }, 'Back to the last case')),
+    el('h2', {}, 'Send them'), el('p', {}, 'Please send the file to ', el('a', { href: 'mailto:talksto@abhyu.in' }, 'talksto@abhyu.in'), ' or attach it to an ', el('a', { href: 'https://github.com/ALikesToCode/UntilProven/issues/new' }, 'issue'), '. I’ll add your answers to the report, disagreements included.'));
+}
+function render() { state.at < 0 ? start() : state.at < cases.length ? one(state.at) : end(); }
+if (state.at >= 0) state.at = Math.min(state.at, cases.length);
+render();
+</script>
+</body>
+</html>
