@@ -123,6 +123,13 @@ describe('untilproven challenge', () => {
     expect(result.out).toBe('');
   });
 
+  it('refuses two solutions for one file, so the digest names the one that ran', async () => {
+    const result = await challenge('own.sh', ['8', '5'], '--solution', 'sum.sh=same-mistake.sh');
+    expect(result.code).toBe(EXIT.error);
+    expect(result.err).toContain('only one --solution for sum.sh');
+    expect(result.out).toBe('');
+  });
+
   it('says on another system that the sandbox needs Linux', async () => {
     const here = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { ...here, value: 'darwin' });

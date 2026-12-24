@@ -83,6 +83,7 @@ function swap(cwd: string, files: SelectedFile[], solutions: string[]): { files:
     const path = pair.slice(0, at);
     const i = out.findIndex((file) => file.path === path);
     if (i < 0) throw new PodError('invalid', `--solution can only replace a file that --allow selects, and ${path} is not one.`);
+    if (out[i] !== files[i]) throw new PodError('invalid', `Give only one --solution for ${path}.`);
     const bytes = read(cwd, pair.slice(at + 1));
     hash.update(bytes);
     out[i] = { ...out[i]!, bytes };
