@@ -27,4 +27,4 @@ The skill that teaches an agent the loop is in `skills/untilproven/SKILL.md` ins
 
 The measurements, the labelled runs, every command and the Jira app are in the repository: https://github.com/ALikesToCode/UntilProven
 
-MIT licence.
+Source-available, not open source: free for noncommercial use, no AI training, and no rights for Anthropic, OpenAI, Google or Meta. The terms are in `LICENSE` inside this package.
