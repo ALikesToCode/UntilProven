@@ -7,11 +7,15 @@ import json
 import pickle
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
+
+from replay import build, replay
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "inside")]
@@ -670,6 +674,73 @@ class AfterTheFreeze(unittest.TestCase):
 
     def test_the_end_of_an_axis_is_the_next_ten(self):
         self.assertEqual([charts.top_of(x) for x in ([], [0.04], [0.1], [0.43], [1.0])], [10, 10, 20, 50, 100])
+
+
+class PortableRecount(unittest.TestCase):
+    def test_zip_replays_the_published_pairs_away_from_the_repository(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "recount.zip"
+            build.build(path)
+            duplicate = path.with_name("second.zip")
+            build.build(duplicate)
+            self.assertEqual(path.read_bytes(), duplicate.read_bytes())
+            with self.assertRaises(FileExistsError):
+                build.build(path)
+            with ZipFile(path) as archive:
+                self.assertEqual(set(archive.namelist()), {"README.md", "LICENSE", "CITATION.cff", "decisions.jsonl", "__main__.py"})
+                for row in replay.records(archive.read("decisions.jsonl")):
+                    self.assertEqual(set(row), {"reviewer", "set", "task", "submission", "status", "attempts"})
+                    for attempt in row["attempts"]:
+                        for rule, outcome in attempt.items():
+                            if rule == "unconfirmed":
+                                self.assertIsInstance(outcome, bool)
+                            else:
+                                self.assertEqual(set(outcome), {"reject", "tokens", "tenths"})
+            result = json.loads(subprocess.check_output([sys.executable, "-I", path], cwd=folder))
+
+        published = json.loads((analyze.RESULTS / "results.json").read_text())
+        for key, title in (("primary", "Claude Haiku 5.5 as reviewer"), ("secondary", "GLM-5.3 as reviewer")):
+            for rule, table in (("strict", "main"), ("verdict", analyze.NEUTRAL)):
+                if title not in published[table]:
+                    continue
+                for metric, side in (("false_rejections", "P1 false rejections"), ("catches", "P2 catches")):
+                    got = result[key]["against_" + rule][metric]
+                    expected = published[table][title][side]
+                    self.assertEqual(got["submissions"], expected["n"])
+                    self.assertEqual(got["gate_pct"], round(100 * expected["gate"]["rate"], 6))
+                    self.assertEqual(got[rule + "_pct"], round(100 * expected["base"]["rate"], 6))
+                    self.assertEqual(got["interval95_pp"], [round(100 * x, 6) for x in expected["by task"]])
+        permissive = result["primary"]["catches_if_unconfirmed_passes"]
+        self.assertEqual(permissive["submissions"], 252)
+        self.assertLess(permissive["interval95_pp"][0], -10)
+        self.assertEqual(result["primary"]["resources"]["complete"], 2234)
+        matched = result["matched_first_attempt"]
+        self.assertEqual(matched["all"]["catches"]["submissions"], 106)
+        self.assertEqual(matched["all"]["catches"]["secondary_minus_primary_pp"], round(100 * (3 + 11) / 106, 6))
+        self.assertEqual(matched["without_evalplus"]["catches"]["submissions"], 48)
+        self.assertLess(matched["without_evalplus"]["catches"]["interval95_pp"][0], 0)
+
+    def test_drift_stops_the_recount(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "changed.jsonl"
+            path.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "published records"):
+                build.checked(path, build.SOURCES["untilproven"])
+        with self.assertRaisesRegex(ValueError, "decision table"):
+            replay.records(b"{}")
+
+    def test_one_solution_shared_across_cases_costs_one_call(self):
+        hunt = {"s": 1.1, "tokens": 10, "cases": []}
+        attempt = {"hunt": hunt}
+        self.assertFalse(build.project(attempt, "solve")["gate"]["reject"])
+        for agrees in (False, True):
+            hunt["cases"].append({"settled": {"solve": {"s": 2.3, "tokens": 20, "agrees": agrees}}})
+        self.assertEqual(build.project(attempt, "solve")["gate"], {"reject": True, "tokens": 30, "tenths": 34})
+        hunt["cases"] = [{"settled": {}}]
+        row = {"attempts": [build.project(attempt, "solve")]}
+        self.assertIsNone(replay.mean_decision(row, "gate", False))
+        self.assertEqual(replay.mean_decision(row, "gate", True), 0)
+        self.assertIsNone(replay.mean_decision({"attempts": [{}]}, "gate", True))
 
 
 if __name__ == "__main__":
