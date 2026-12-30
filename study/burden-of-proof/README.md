@@ -28,6 +28,10 @@ The scripts in the last four rows were written after the freeze. They read the r
 
 ## Replay the numbers
 
+For the two main tables, [build a standalone ZIP](replay/README.md). It carries only the decisions, labels,
+numeric identifiers, token counts and call times. It also compares both reviewers on the same submissions and
+shows what changes if one benchmark is left out.
+
 Python 3.10 or newer, standard library only. No model, key or sandbox is needed:
 
 ```
