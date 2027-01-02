@@ -428,7 +428,7 @@ def kill_process_group(pid: int) -> None:
         pass
 
 
-def _kill_all_for_identity(uid: int, gid: int) -> None:
+def _kill_all_for_identity(uid: int, gid: int, *, timeout_sec: float = 0.5) -> None:
     pid = os.fork()
     if pid == 0:
         try:
@@ -442,9 +442,31 @@ def _kill_all_for_identity(uid: int, gid: int) -> None:
             os._exit(0)
         except BaseException:
             os._exit(1)
-    _, status = os.waitpid(pid, 0)
-    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
-        raise RuntimeError(f'failed to reap processes for uid {uid} (wait status {status})')
+    reaped = False
+    deadline = time.monotonic() + timeout_sec
+    try:
+        while True:
+            waited, status = os.waitpid(pid, os.WNOHANG | os.WUNTRACED)
+            if waited == pid:
+                if os.WIFSTOPPED(status):
+                    raise RuntimeError(f'reaper helper for uid {uid} was stopped (wait status {status})')
+                reaped = True
+                if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+                    raise RuntimeError(f'failed to reap processes for uid {uid} (wait status {status})')
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'reaper helper for uid {uid} timed out')
+            time.sleep(0.005)
+    finally:
+        if not reaped:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
 
 
 def _live_pids_for_uid(uid: int) -> list[int]:
@@ -488,7 +510,8 @@ def reap_user_processes(identity: tuple[int, int] | None, *, timeout_sec: float 
     last_err: Exception | None = None
     while True:
         try:
-            _kill_all_for_identity(uid, gid)
+            helper_timeout = min(0.5, max(0.05, deadline - time.monotonic()))
+            _kill_all_for_identity(uid, gid, timeout_sec=helper_timeout)
             last_err = None
         except Exception as exc:
             last_err = exc

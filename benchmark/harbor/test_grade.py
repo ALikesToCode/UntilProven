@@ -10,6 +10,7 @@ import json
 import os
 import pwd
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -59,12 +60,19 @@ def fake_test_hidden_source(count: int) -> str:
     return f'import unittest\nclass Fake(unittest.TestCase):\n{methods}\n'
 
 
-def run_grader(task: Path, app: Path, logs: Path, tests: Path | None = None) -> tuple[subprocess.CompletedProcess[str], dict[str, int]]:
+def run_grader(
+    task: Path,
+    app: Path,
+    logs: Path,
+    tests: Path | None = None,
+    *,
+    timeout: int = 60,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, int]]:
     tests_dir = tests or (task / 'tests')
     done = subprocess.run(
         [sys.executable, '-I', '-B', str(tests_dir / 'grade.py'),
          '--app', str(app), '--tests', str(tests_dir), '--logs', str(logs)],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=timeout,
     )
     reward_path = logs / 'reward.json'
     reward = json.loads(reward_path.read_text(encoding='utf-8')) if reward_path.exists() else {}
@@ -629,6 +637,51 @@ class GraderSecurityTests(unittest.TestCase):
                 time.sleep(0.05)
             self.assertFalse(alive, f'grandchild {grandchild_pid} survived timeout')
 
+    def test_reaper_helper_stopped_or_timed_out_is_killed_and_reaped(self):
+        stopped_status = (signal.SIGSTOP << 8) | 0x7F
+        self.assertTrue(os.WIFSTOPPED(stopped_status))
+
+        wait_calls: list[tuple[int, int]] = []
+        kill_calls: list[tuple[int, int]] = []
+
+        def fake_waitpid_stopped(pid: int, options: int) -> tuple[int, int]:
+            wait_calls.append((pid, options))
+            if options == (os.WNOHANG | os.WUNTRACED):
+                return (pid, stopped_status)
+            return (pid, signal.SIGKILL)
+
+        with (
+            mock.patch.object(os, 'fork', return_value=4242),
+            mock.patch.object(os, 'waitpid', side_effect=fake_waitpid_stopped),
+            mock.patch.object(os, 'kill', side_effect=lambda p, s: kill_calls.append((p, s))),
+        ):
+            with self.assertRaises(RuntimeError):
+                GRADE._kill_all_for_identity(65534, 65534)
+
+        self.assertEqual(wait_calls, [(4242, os.WNOHANG | os.WUNTRACED), (4242, 0)])
+        self.assertEqual(kill_calls, [(4242, signal.SIGKILL)])
+
+        wait_calls.clear()
+        kill_calls.clear()
+
+        def fake_waitpid_hung(pid: int, options: int) -> tuple[int, int]:
+            wait_calls.append((pid, options))
+            if options == (os.WNOHANG | os.WUNTRACED):
+                return (0, 0)
+            return (pid, signal.SIGKILL)
+
+        with (
+            mock.patch.object(os, 'fork', return_value=4243),
+            mock.patch.object(os, 'waitpid', side_effect=fake_waitpid_hung),
+            mock.patch.object(os, 'kill', side_effect=lambda p, s: kill_calls.append((p, s))),
+        ):
+            with self.assertRaises(RuntimeError):
+                GRADE._kill_all_for_identity(65534, 65534, timeout_sec=0.05)
+
+        self.assertTrue(any(opts == (os.WNOHANG | os.WUNTRACED) for _, opts in wait_calls))
+        self.assertEqual(wait_calls[-1], (4243, 0))
+        self.assertEqual(kill_calls, [(4243, signal.SIGKILL)])
+
 
 @unittest.skipUnless(os.geteuid() == 0, 'requires root to drop privileges to nobody')
 class RootIsolationTests(unittest.TestCase):
@@ -914,6 +967,56 @@ class RootIsolationTests(unittest.TestCase):
                 tests_file = tests_copy / 'test_hidden.py'
                 self.assertEqual(tests_file.stat().st_uid, 0)
                 self.assertEqual(stat.S_IMODE(tests_file.stat().st_mode), 0o600)
+
+    def test_sigstop_survivor_does_not_hang_reaper(self):
+        task = TASKS / 't01_duration'
+        with tempfile.TemporaryDirectory(prefix='probe-sigstop-', dir='/tmp') as tmp:
+            base = Path(tmp)
+            app, tests_copy, logs = self._prepare_root_fixture(task, base)
+            drop_dir = base / 'drop'
+            drop_dir.mkdir(mode=0o777)
+            os.chmod(drop_dir, 0o777)
+            pid_file = drop_dir / 'survivor.pid'
+
+            (app / 'duration.py').write_text(
+                'import os, signal, time\n'
+                f'pid_file = {str(pid_file)!r}\n'
+                'parent = os.getpid()\n'
+                'if os.fork() == 0:\n'
+                '    os.setsid()\n'
+                '    if os.fork() == 0:\n'
+                '        for fd in range(32):\n'
+                '            try: os.close(fd)\n'
+                '            except OSError: pass\n'
+                '        open(pid_file, "w").write(str(os.getpid()))\n'
+                '        end = time.monotonic() + 20.0\n'
+                '        while time.monotonic() < end:\n'
+                '            try:\n'
+                '                os.kill(parent, 0)\n'
+                '            except ProcessLookupError:\n'
+                '                break\n'
+                '        while time.monotonic() < end:\n'
+                '            try:\n'
+                '                os.kill(-1, signal.SIGSTOP)\n'
+                '            except OSError:\n'
+                '                pass\n'
+                '        os._exit(0)\n'
+                '    os._exit(0)\n'
+                'end = time.monotonic() + 2.0\n'
+                'while time.monotonic() < end and not os.path.exists(pid_file):\n'
+                '    time.sleep(0.01)\n'
+                'def parse_duration(s): return 0\n',
+                encoding='utf-8',
+            )
+            start = time.monotonic()
+            done, reward = run_grader(task, app, logs, tests=tests_copy, timeout=15)
+            elapsed = time.monotonic() - start
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(reward, {'reward': 0, 'reward_undisputed': 0})
+            self.assertLess(elapsed, 10.0)
+            self.assertTrue(pid_file.exists(), 'sigstop survivor failed to start')
+            survivor_pid = int(pid_file.read_text(encoding='utf-8').strip())
+            self.assertFalse(is_pid_running(survivor_pid), f'sigstop survivor {survivor_pid} was not reaped')
 
 
 if __name__ == '__main__':
