@@ -19,7 +19,7 @@ const FIRST_FILE_FD = 4;
 function sandboxArgs(files: SelectedFile[], command: string[]): string[] {
   return [
     '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session',
-    '--cap-drop', 'ALL', '--clearenv', '--hostname', 'untilproven', '--json-status-fd', '3',
+    '--cap-drop', 'ALL', '--clearenv', '--hostname', 'localhost', '--json-status-fd', '3',
     '--ro-bind', '/usr/bin', '/usr/bin', '--ro-bind', '/usr/lib', '/usr/lib',
     '--ro-bind-try', '/usr/lib64', '/usr/lib64', '--ro-bind-try', '/usr/share/nodejs', '/usr/share/nodejs',
     '--symlink', 'usr/bin', '/bin', '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',

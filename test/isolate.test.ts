@@ -124,6 +124,7 @@ od -An -t u1 -N 2 bundle/bytes
       set -eu
       test "$PWD" = /work
       test "$HOME" = /tmp
+      test "$(uname -n)" = localhost
       test -z "\${SYNTHETIC_TEST_VALUE:-}\${UNTILPROVEN_USER:-}\${GIT_DIR:-}"
       test "$(cat src/hello.txt)" = original
       test "$(cat 'src/hello world.txt')" = more
