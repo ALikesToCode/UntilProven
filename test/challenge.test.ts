@@ -265,6 +265,37 @@ describe('untilproven challenge', () => {
     expect(JSON.parse(plainTarget.out)).toMatchObject({ confirmed: true, solution: { stdout: '13\n' } });
   });
 
+  it.runIf(sandboxWorks())('uses the separate solution file mode so a missing executable bit shows up', async () => {
+    writeFileSync(join(cwd, 'run.sh'), '#!/bin/sh\necho 13\n', { mode: 0o644 });
+    writeFileSync(join(cwd, 'wrong-exec.sh'), '#!/bin/sh\necho 85\n', { mode: 0o755 });
+    git(cwd, 'add', 'run.sh', 'wrong-exec.sh');
+    git(cwd, 'commit', '--quiet', '-m', 'Add executable and non-executable scripts');
+    writeFileSync(join(cwd, 'exec-own.sh'), '#!/bin/sh\necho 13\n', { mode: 0o755 });
+    writeFileSync(join(cwd, 'plain-own.sh'), '#!/bin/sh\necho 13\n', { mode: 0o644 });
+
+    const missingBit = await cli(
+      'challenge', '--allow', 'run.sh', '--expect', 'expected.txt',
+      '--solution', 'run.sh=exec-own.sh', '--', 'sh', '-c', './run.sh',
+    );
+    expect(missingBit.code, missingBit.err || missingBit.out).toBe(EXIT.ok);
+    expect(JSON.parse(missingBit.out)).toMatchObject({
+      confirmed: true,
+      work: { exitCode: 126 },
+      solution: { exitCode: 0, stdout: '13\n' },
+    });
+
+    const solutionMissingBit = await cli(
+      'challenge', '--allow', 'wrong-exec.sh', '--expect', 'expected.txt',
+      '--solution', 'wrong-exec.sh=plain-own.sh', '--', 'sh', '-c', './wrong-exec.sh',
+    );
+    expect(solutionMissingBit.code).toBe(EXIT.notProven);
+    expect(JSON.parse(solutionMissingBit.out)).toMatchObject({
+      confirmed: false,
+      work: { exitCode: 0, stdout: '85\n' },
+      solution: { exitCode: 126 },
+    });
+  });
+
   it.runIf(sandboxWorks())('takes work that floods its output as a wrong result', async () => {
     writeFileSync(join(cwd, 'sum.sh'), 'head -c 1048577 /dev/zero\n');
     git(cwd, 'commit', '--quiet', '-am', 'Print too much');

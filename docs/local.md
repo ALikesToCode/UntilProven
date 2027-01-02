@@ -200,7 +200,7 @@ untilproven challenge --commit "$REVIEW_COMMIT" --allow app.cjs \
   --expect /checks/expected.txt --solution app.cjs=/checks/own-app.cjs -- node app.cjs 8 5
 ```
 
-The command runs in the same offline sandbox as `isolate`, with the same limits. It runs on the committed files first and then with your solution in the place of `app.cjs`.
+The command runs in the same offline sandbox as `isolate`, with the same limits. It runs on the committed files first and then with your solution in the place of `app.cjs`. Each solution file keeps its own executable bit.
 
 | The work | Your solution | Answer |
 | --- | --- | --- |

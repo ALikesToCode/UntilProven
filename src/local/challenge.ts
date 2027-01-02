@@ -75,7 +75,7 @@ function read(cwd: string, file: string): Buffer {
   }
 }
 
-function readBounded(cwd: string, file: string, limit: number): Buffer {
+function readBounded(cwd: string, file: string, limit: number): { bytes: Buffer; mode: number } {
   let fd: number;
   try {
     fd = openSync(resolve(cwd, file), 'r');
@@ -96,7 +96,7 @@ function readBounded(cwd: string, file: string, limit: number): Buffer {
       if (total > limit) throw new PodError('invalid', SOURCE_LIMIT_ERROR);
       chunks.push(buf.subarray(0, n));
     }
-    return Buffer.concat(chunks, total);
+    return { bytes: Buffer.concat(chunks, total), mode: (info.mode & 0o100) !== 0 ? 0o500 : 0o400 };
   } catch (error) {
     if (error instanceof PodError) throw error;
     throw new PodError('invalid', `Cannot read ${file}.`);
@@ -138,10 +138,10 @@ function swap(cwd: string, files: SelectedFile[], solutions: string[]): { files:
   const out = [...files];
   const hash = createHash('sha256');
   for (const { index, file } of replacements) {
-    const bytes = readBounded(cwd, file, remaining);
+    const { bytes, mode } = readBounded(cwd, file, remaining);
     remaining -= bytes.length;
     hash.update(bytes);
-    out[index] = { ...out[index]!, bytes };
+    out[index] = { ...out[index]!, mode, bytes };
   }
   return { files: out, digest: hash.digest('hex') };
 }
