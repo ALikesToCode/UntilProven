@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -129,6 +129,41 @@ describe('untilproven challenge', () => {
     expect(result.code).toBe(EXIT.error);
     expect(result.err).toContain('only one --solution for sum.sh');
     expect(result.out).toBe('');
+  });
+
+  it('enforces the 32 MiB source limit on the separate solution too', async () => {
+    const mib = 1024 * 1024;
+    const huge = join(cwd, 'huge.sh');
+    writeFileSync(huge, '');
+    truncateSync(huge, 32 * mib + 1);
+    const overSingle = await challenge('huge.sh');
+    expect(overSingle.code).toBe(EXIT.error);
+    expect(overSingle.err).toContain('32 MiB');
+    expect(overSingle.out).toBe('');
+
+    const pad = join(cwd, 'pad.bin');
+    writeFileSync(pad, Buffer.alloc(17 * mib));
+    git(cwd, 'add', 'pad.bin');
+    git(cwd, 'commit', '--quiet', '-m', 'Add a 17 MiB file');
+    const medium = join(cwd, 'medium.sh');
+    writeFileSync(medium, '');
+    truncateSync(medium, 16 * mib);
+    const overTotal = await cli(
+      'challenge', '--allow', 'sum.sh', '--allow', 'pad.bin', '--expect', 'expected.txt',
+      '--solution', 'sum.sh=medium.sh', '--', 'sh', 'sum.sh', '8', '5',
+    );
+    expect(overTotal.code).toBe(EXIT.error);
+    expect(overTotal.err).toContain('32 MiB');
+    expect(overTotal.out).toBe('');
+
+    if (sandboxWorks()) {
+      const withinLimit = await cli(
+        'challenge', '--allow', 'sum.sh', '--allow', 'pad.bin', '--expect', 'expected.txt',
+        '--solution', 'pad.bin=medium.sh', '--solution', 'sum.sh=own.sh', '--', 'sh', 'sum.sh', '8', '5',
+      );
+      expect(withinLimit.code, withinLimit.err || withinLimit.out).toBe(EXIT.ok);
+      expect(JSON.parse(withinLimit.out)).toMatchObject({ confirmed: true, solution: { stdout: '13\n' } });
+    }
   });
 
   it('validates --solution pairs when a committed path contains =', async () => {

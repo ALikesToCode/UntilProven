@@ -1,10 +1,10 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PodError } from '../core/errors';
 import { LimitError, runOffline } from './isolate';
-import { readSelection, SelectedFile } from './isolated-files';
+import { MAX_BYTES, readSelection, SelectedFile } from './isolated-files';
 
 /** What one run of the command gave, or null when it broke the time or output limit. */
 export type Outcome = {
@@ -65,11 +65,43 @@ export function judge(expected: string, command: string[], work: Outcome, soluti
   return { confirmed: false, reason: `${shown} The separate solution doesn't confirm that: it ${said(solution ?? null)}. Check the expected output before you object.` };
 }
 
+const SOURCE_LIMIT_ERROR = 'Select at most 4096 files and 32 MiB of source, including any separate solution.';
+
 function read(cwd: string, file: string): Buffer {
   try {
     return readFileSync(resolve(cwd, file));
   } catch {
     throw new PodError('invalid', `Cannot read ${file}.`);
+  }
+}
+
+function readBounded(cwd: string, file: string, limit: number): Buffer {
+  let fd: number;
+  try {
+    fd = openSync(resolve(cwd, file), 'r');
+  } catch {
+    throw new PodError('invalid', `Cannot read ${file}.`);
+  }
+  try {
+    const info = fstatSync(fd);
+    if (info.isDirectory()) throw new PodError('invalid', `Cannot read ${file}.`);
+    if (info.isFile() && info.size > limit) throw new PodError('invalid', SOURCE_LIMIT_ERROR);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (true) {
+      const buf = Buffer.allocUnsafe(Math.min(65_536, limit - total + 1));
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      total += n;
+      if (total > limit) throw new PodError('invalid', SOURCE_LIMIT_ERROR);
+      chunks.push(buf.subarray(0, n));
+    }
+    return Buffer.concat(chunks, total);
+  } catch (error) {
+    if (error instanceof PodError) throw error;
+    throw new PodError('invalid', `Cannot read ${file}.`);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -91,12 +123,23 @@ function splitSolution(files: SelectedFile[], pair: string): { index: number; fi
 
 /** The selected files with each PATH=FILE put in place. */
 function swap(cwd: string, files: SelectedFile[], solutions: string[]): { files: SelectedFile[]; digest: string } {
+  const replacements: Array<{ index: number; file: string }> = [];
+  const replaced = new Set<number>();
+  for (const pair of solutions) {
+    const next = splitSolution(files, pair);
+    if (replaced.has(next.index)) throw new PodError('invalid', `Give only one --solution for ${files[next.index]!.path}.`);
+    replaced.add(next.index);
+    replacements.push(next);
+  }
+  let remaining = MAX_BYTES;
+  for (let i = 0; i < files.length; i++) {
+    if (!replaced.has(i)) remaining -= files[i]!.bytes.length;
+  }
   const out = [...files];
   const hash = createHash('sha256');
-  for (const pair of solutions) {
-    const { index, file } = splitSolution(files, pair);
-    if (out[index] !== files[index]) throw new PodError('invalid', `Give only one --solution for ${files[index]!.path}.`);
-    const bytes = read(cwd, file);
+  for (const { index, file } of replacements) {
+    const bytes = readBounded(cwd, file, remaining);
+    remaining -= bytes.length;
     hash.update(bytes);
     out[index] = { ...out[index]!, bytes };
   }

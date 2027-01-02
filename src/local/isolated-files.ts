@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { PodError } from '../core/errors';
 
 const MAX_FILES = 4096;
-const MAX_BYTES = 32 * 1024 * 1024;
+export const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_LIST = 2 * 1024 * 1024;
 const SENSITIVE_NAME = /^(?:node_modules|credentials(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:key|pem|p12|pfx|jks))$/i;
 
