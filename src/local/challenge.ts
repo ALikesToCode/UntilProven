@@ -38,7 +38,8 @@ export interface Objection {
 const QUOTED = 300;
 
 /** Blanks at the end of a line or of the whole output are not worth a rejection. */
-const tidy = (text: string): string => text.trimEnd().split('\n').map((line) => line.trimEnd()).join('\n');
+const tidy = (text: string): string =>
+  text.split('\n').map((line) => line.replace(/[ \t\r]+$/, '')).join('\n').replace(/\n+$/, '');
 const gives = (run: Outcome, expected: string): boolean =>
   run?.exitCode === 0 && run.stdout !== null && tidy(run.stdout) === tidy(expected);
 const asText = (bytes: Buffer): string | null => (isUtf8(bytes) ? bytes.toString('utf8') : null);

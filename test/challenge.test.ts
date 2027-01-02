@@ -29,10 +29,13 @@ describe('what an objection has to prove', () => {
   });
 
   it('ignores blanks at the end of a line or of the output, and nothing else', () => {
-    expect(judge('a\nb', command, printed('a  \nb\n\n'), undefined).reason).toContain('shows no mistake');
-    for (const other of ['a\n b', 'a b', 'A\nb', 'a\n\nb']) {
-      expect(judge('a\nb', command, printed(other), printed('a\nb\n')).confirmed, other).toBe(true);
+    expect(judge('a\nb', command, printed('a \t\r\nb\r\n  \n\n'), undefined).reason).toContain('shows no mistake');
+    expect(judge('', command, printed('  \t\r\n\n'), undefined).reason).toContain('shows no mistake');
+    for (const other of ['a\n b', 'a b', 'A\nb', 'a\n\nb', 'a\uFEFF\nb', 'a\nb\uFEFF\n', 'a\nb\n\uFEFF\n', 'a\u00a0\nb']) {
+      expect(judge('a\nb', command, printed(other), printed('a\nb\n')).confirmed, JSON.stringify(other)).toBe(true);
     }
+    expect(judge('', command, printed('\uFEFF'), printed('')).confirmed).toBe(true);
+    expect(judge('', command, printed('wrong'), printed('\uFEFF')).confirmed).toBe(false);
   });
 
   it('never takes output that is not text for the expected output', () => {
