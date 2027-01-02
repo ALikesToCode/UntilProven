@@ -39,6 +39,12 @@ describe('what an objection has to prove', () => {
     expect(judge('', command, printed('wrong'), printed('\uFEFF')).confirmed).toBe(false);
   });
 
+  it.each([' ', '\t', '\r', '\n'])('compares a full megabyte of %j before the last character without delay', (blank) => {
+    const started = performance.now();
+    expect(judge('x', command, printed(`${blank.repeat(1024 * 1024 - 1)}x`), printed('x')).confirmed).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it('never takes output that is not text for the expected output', () => {
     const other = judge('\ufffd', command, printed(null), printed('\ufffd'));
     expect(other.confirmed).toBe(true);

@@ -38,8 +38,16 @@ export interface Objection {
 const QUOTED = 300;
 
 /** Blanks at the end of a line or of the whole output are not worth a rejection. */
-const tidy = (text: string): string =>
-  text.split('\n').map((line) => line.replace(/[ \t\r]+$/, '')).join('\n').replace(/\n+$/, '');
+const tidy = (text: string): string => {
+  const lines = text.split('\n').map((line) => {
+    // A pattern such as /[ \t\r]+$/ takes minutes on a long run of blanks inside a line.
+    let end = line.length;
+    while (end > 0 && ' \t\r'.includes(line[end - 1]!)) end--;
+    return line.slice(0, end);
+  });
+  while (lines.at(-1) === '') lines.pop();
+  return lines.join('\n');
+};
 const gives = (run: Outcome, expected: string): boolean =>
   run?.exitCode === 0 && run.stdout !== null && tidy(run.stdout) === tidy(expected);
 const asText = (bytes: Buffer): string | null => (isUtf8(bytes) ? bytes.toString('utf8') : null);
