@@ -682,6 +682,59 @@ class GraderSecurityTests(unittest.TestCase):
         self.assertEqual(wait_calls[-1], (4243, 0))
         self.assertEqual(kill_calls, [(4243, signal.SIGKILL)])
 
+    def test_live_pids_finds_live_threads_behind_zombie_leader(self):
+        with tempfile.TemporaryDirectory(prefix='probe-proc-') as tmp:
+            proc_root = Path(tmp)
+            (proc_root / 'self').mkdir()
+            (proc_root / 'self' / 'status').write_text('State:\tR (running)\nUid:\t0\t0\t0\t0\n', encoding='utf-8')
+
+            def add_proc(pid: int, state: str, uid: int, tasks: list[tuple[int, str, int]] | None = None) -> None:
+                p = proc_root / str(pid)
+                p.mkdir()
+                (p / 'status').write_text(f'State:\t{state}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n', encoding='utf-8')
+                if tasks is not None:
+                    tdir = p / 'task'
+                    tdir.mkdir()
+                    for tid, tstate, tuid in tasks:
+                        tp = tdir / str(tid)
+                        tp.mkdir()
+                        (tp / 'status').write_text(
+                            f'State:\t{tstate}\nUid:\t{tuid}\t{tuid}\t{tuid}\t{tuid}\n',
+                            encoding='utf-8',
+                        )
+
+            base_pid = os.getpid() + 1000
+            add_proc(base_pid + 1, 'Z (zombie)', 65534, [(base_pid + 1, 'Z (zombie)', 65534), (base_pid + 2, 'S (sleeping)', 65534)])
+            add_proc(base_pid + 3, 'Z (zombie)', 65534, [(base_pid + 3, 'Z (zombie)', 65534)])
+            add_proc(base_pid + 4, 'S (sleeping)', 65534)
+            add_proc(base_pid + 5, 'Z (zombie)', 1000, [(base_pid + 5, 'Z (zombie)', 1000), (base_pid + 6, 'S (sleeping)', 1000)])
+
+            found = sorted(GRADE._live_pids_for_uid(65534, proc_root=proc_root))
+            self.assertEqual(found, [base_pid + 1, base_pid + 4])
+
+        if Path('/proc/self/task').is_dir():
+            code = (
+                'import ctypes, threading, time\n'
+                'threading.Thread(target=time.sleep, args=(30,)).start()\n'
+                'time.sleep(0.05)\n'
+                'ctypes.CDLL(None).pthread_exit(ctypes.c_void_p(0))\n'
+            )
+            proc = subprocess.Popen([sys.executable, '-I', '-B', '-c', code])
+            try:
+                deadline = time.monotonic() + 5.0
+                leader_zombie = False
+                while time.monotonic() < deadline:
+                    text = Path(f'/proc/{proc.pid}/status').read_text(encoding='utf-8', errors='replace')
+                    if any(line.startswith('State:') and line.split()[1] == 'Z' for line in text.splitlines()):
+                        leader_zombie = True
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(leader_zombie, 'thread-group leader did not become a zombie')
+                self.assertIn(proc.pid, GRADE._live_pids_for_uid(os.getuid()))
+            finally:
+                proc.kill()
+                proc.wait(timeout=5)
+
 
 @unittest.skipUnless(os.geteuid() == 0, 'requires root to drop privileges to nobody')
 class RootIsolationTests(unittest.TestCase):

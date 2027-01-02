@@ -469,8 +469,41 @@ def _kill_all_for_identity(uid: int, gid: int, *, timeout_sec: float = 0.5) -> N
                 pass
 
 
-def _live_pids_for_uid(uid: int) -> list[int]:
-    proc_root = Path('/proc')
+def _proc_status(path: Path) -> tuple[str, list[int]] | None:
+    try:
+        status_text = path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    state = ''
+    uids: list[int] = []
+    for line in status_text.splitlines():
+        if line.startswith('State:'):
+            parts = line.split()
+            state = parts[1] if len(parts) > 1 else ''
+        elif line.startswith('Uid:'):
+            uids = [int(tok) for tok in line.split()[1:5] if tok.isdigit()]
+    return state, uids
+
+
+def _has_live_task_for_uid(entry: Path, uid: int, leader_uids: list[int]) -> bool:
+    task_dir = entry / 'task'
+    try:
+        tasks = list(task_dir.iterdir())
+    except OSError:
+        return False
+    for task_entry in tasks:
+        if not task_entry.name.isdigit() or task_entry.name == entry.name:
+            continue
+        parsed = _proc_status(task_entry / 'status')
+        if parsed is None:
+            continue
+        task_state, task_uids = parsed
+        if task_state and task_state not in ('Z', 'X') and (uid in leader_uids or uid in task_uids):
+            return True
+    return False
+
+
+def _live_pids_for_uid(uid: int, *, proc_root: Path = Path('/proc')) -> list[int]:
     if not (proc_root / 'self' / 'status').is_file():
         return []
     my_pid = os.getpid()
@@ -481,19 +514,15 @@ def _live_pids_for_uid(uid: int) -> list[int]:
         pid = int(entry.name)
         if pid <= 1 or pid == my_pid:
             continue
-        try:
-            status_text = (entry / 'status').read_text(encoding='utf-8', errors='replace')
-        except OSError:
+        parsed = _proc_status(entry / 'status')
+        if parsed is None:
             continue
-        state = ''
-        uids: list[int] = []
-        for line in status_text.splitlines():
-            if line.startswith('State:'):
-                parts = line.split()
-                state = parts[1] if len(parts) > 1 else ''
-            elif line.startswith('Uid:'):
-                uids = [int(tok) for tok in line.split()[1:5] if tok.isdigit()]
-        if state in ('Z', 'X'):
+        state, uids = parsed
+        if state == 'X':
+            continue
+        if state == 'Z':
+            if _has_live_task_for_uid(entry, uid, uids):
+                alive.append(pid)
             continue
         if uid in uids:
             alive.append(pid)
