@@ -14,7 +14,7 @@ In a separate experiment, all eight solutions shown two deletion examples also d
 
 ## Try the demo
 
-An agent says "done" five times. On the third try all the tests pass. What is still missing? [Read the five answers](#what-the-demo-prints) or run the example with Git and Node.js 22 or newer.
+An agent says "done" five times. On the third try all the tests pass. What is still missing? [Read the five answers](#what-the-demo-prints) or run the example with Git and Node.js 22.12 or newer.
 
 ```sh
 git clone https://github.com/ALikesToCode/UntilProven.git
@@ -328,7 +328,7 @@ UntilProven was not the first project to treat an agent's "done" as a claim that
 
 ## Development
 
-You need Node.js 22 or 24 and the Forge CLI. This build used `@forge/cli` 16.0.0.
+You need Node.js 22.12+ or 24 and the Forge CLI. This build used `@forge/cli` 16.0.0.
 
 ```
 npm ci

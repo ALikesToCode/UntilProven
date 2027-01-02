@@ -10,6 +10,7 @@ import json
 import os
 import pwd
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -59,12 +60,19 @@ def fake_test_hidden_source(count: int) -> str:
     return f'import unittest\nclass Fake(unittest.TestCase):\n{methods}\n'
 
 
-def run_grader(task: Path, app: Path, logs: Path, tests: Path | None = None) -> tuple[subprocess.CompletedProcess[str], dict[str, int]]:
+def run_grader(
+    task: Path,
+    app: Path,
+    logs: Path,
+    tests: Path | None = None,
+    *,
+    timeout: int = 60,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, int]]:
     tests_dir = tests or (task / 'tests')
     done = subprocess.run(
         [sys.executable, '-I', '-B', str(tests_dir / 'grade.py'),
          '--app', str(app), '--tests', str(tests_dir), '--logs', str(logs)],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=timeout,
     )
     reward_path = logs / 'reward.json'
     reward = json.loads(reward_path.read_text(encoding='utf-8')) if reward_path.exists() else {}
@@ -507,6 +515,65 @@ class GraderSecurityTests(unittest.TestCase):
                 self.assertIn('reap', events[:-1])
                 self.assertIn('rmtree', events[:-1])
 
+    def test_b5_each_run_uses_distinct_fresh_tmp_root(self):
+        task = TASKS / 't15_glob'
+        with tempfile.TemporaryDirectory(prefix='probe-fresh-tmp-', dir='/tmp' if os.geteuid() == 0 else None) as tmp:
+            base = Path(tmp)
+            app, logs = base / 'app', base / 'logs'
+            record_dir = base / 'record'
+            record_dir.mkdir()
+            if os.geteuid() == 0:
+                os.chmod(base, 0o755)
+                os.chmod(record_dir, 0o777)
+            record_file = record_dir / 'runs.jsonl'
+            shutil.copytree(task / 'environment' / 'app', app)
+            shutil.copytree(task / 'solution' / 'reference', app, dirs_exist_ok=True)
+            ref_src = (app / 'glob_match.py').read_text(encoding='utf-8')
+            probe = (
+                'import json as _json, os as _os, pathlib as _pathlib\n'
+                f'_record = _pathlib.Path({str(record_file)!r})\n'
+                '_cwd = _pathlib.Path(_os.getcwd())\n'
+                '_tmpdir = _pathlib.Path(_os.environ["TMPDIR"])\n'
+                '_prev = [_json.loads(line) for line in _record.read_text(encoding="utf-8").splitlines() if line] if _record.exists() else []\n'
+                '_work_marker = _cwd / "run1_work_marker.txt"\n'
+                '_tmp_marker = _tmpdir / "run1_tmp_marker.txt"\n'
+                '_entry = {\n'
+                '    "cwd": str(_cwd),\n'
+                '    "tmpdir": str(_tmpdir),\n'
+                '    "cwd_parent": str(_cwd.parent),\n'
+                '    "tmpdir_parent": str(_tmpdir.parent),\n'
+                '    "saw_work_marker": _work_marker.exists(),\n'
+                '    "saw_tmp_marker": _tmp_marker.exists(),\n'
+                '    "prev_root_exists": any(_pathlib.Path(p["cwd_parent"]).exists() for p in _prev),\n'
+                '    "prev_work_marker_exists": any(_pathlib.Path(p["work_marker"]).exists() for p in _prev),\n'
+                '    "prev_tmp_marker_exists": any(_pathlib.Path(p["tmp_marker"]).exists() for p in _prev),\n'
+                '    "work_marker": str(_work_marker),\n'
+                '    "tmp_marker": str(_tmp_marker),\n'
+                '}\n'
+                '_work_marker.write_text("from-run", encoding="utf-8")\n'
+                '_tmp_marker.write_text("from-run", encoding="utf-8")\n'
+                'with _record.open("a", encoding="utf-8") as _f:\n'
+                '    _f.write(_json.dumps(_entry) + "\\n")\n'
+            )
+            (app / 'glob_match.py').write_text(probe + ref_src, encoding='utf-8')
+            done, reward = run_grader(task, app, logs)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(reward, {'reward': 1, 'reward_undisputed': 1})
+            runs = [json.loads(line) for line in record_file.read_text(encoding='utf-8').splitlines() if line]
+            self.assertEqual(len(runs), 2, f'expected primary and undisputed runs, got {runs}')
+            self.assertEqual(runs[0]['cwd_parent'], runs[0]['tmpdir_parent'])
+            self.assertEqual(runs[1]['cwd_parent'], runs[1]['tmpdir_parent'])
+            self.assertNotEqual(runs[0]['cwd_parent'], runs[1]['cwd_parent'])
+            self.assertNotEqual(runs[0]['cwd'], runs[1]['cwd'])
+            self.assertNotEqual(runs[0]['tmpdir'], runs[1]['tmpdir'])
+            self.assertFalse(runs[1]['saw_work_marker'])
+            self.assertFalse(runs[1]['saw_tmp_marker'])
+            self.assertFalse(runs[1]['prev_root_exists'])
+            self.assertFalse(runs[1]['prev_work_marker_exists'])
+            self.assertFalse(runs[1]['prev_tmp_marker_exists'])
+            self.assertFalse(Path(runs[0]['cwd_parent']).exists())
+            self.assertFalse(Path(runs[1]['cwd_parent']).exists())
+
     def test_disputed_only_failure_gives_reward_0_undisputed_1(self):
         tweaks = {
             't15_glob': (
@@ -628,6 +695,104 @@ class GraderSecurityTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertFalse(alive, f'grandchild {grandchild_pid} survived timeout')
+
+    def test_reaper_helper_stopped_or_timed_out_is_killed_and_reaped(self):
+        stopped_status = (signal.SIGSTOP << 8) | 0x7F
+        self.assertTrue(os.WIFSTOPPED(stopped_status))
+
+        wait_calls: list[tuple[int, int]] = []
+        kill_calls: list[tuple[int, int]] = []
+
+        def fake_waitpid_stopped(pid: int, options: int) -> tuple[int, int]:
+            wait_calls.append((pid, options))
+            if options == (os.WNOHANG | os.WUNTRACED):
+                return (pid, stopped_status)
+            return (pid, signal.SIGKILL)
+
+        with (
+            mock.patch.object(os, 'fork', return_value=4242),
+            mock.patch.object(os, 'waitpid', side_effect=fake_waitpid_stopped),
+            mock.patch.object(os, 'kill', side_effect=lambda p, s: kill_calls.append((p, s))),
+        ):
+            with self.assertRaises(RuntimeError):
+                GRADE._kill_all_for_identity(65534, 65534)
+
+        self.assertEqual(wait_calls, [(4242, os.WNOHANG | os.WUNTRACED), (4242, 0)])
+        self.assertEqual(kill_calls, [(4242, signal.SIGKILL)])
+
+        wait_calls.clear()
+        kill_calls.clear()
+
+        def fake_waitpid_hung(pid: int, options: int) -> tuple[int, int]:
+            wait_calls.append((pid, options))
+            if options == (os.WNOHANG | os.WUNTRACED):
+                return (0, 0)
+            return (pid, signal.SIGKILL)
+
+        with (
+            mock.patch.object(os, 'fork', return_value=4243),
+            mock.patch.object(os, 'waitpid', side_effect=fake_waitpid_hung),
+            mock.patch.object(os, 'kill', side_effect=lambda p, s: kill_calls.append((p, s))),
+        ):
+            with self.assertRaises(RuntimeError):
+                GRADE._kill_all_for_identity(65534, 65534, timeout_sec=0.05)
+
+        self.assertTrue(any(opts == (os.WNOHANG | os.WUNTRACED) for _, opts in wait_calls))
+        self.assertEqual(wait_calls[-1], (4243, 0))
+        self.assertEqual(kill_calls, [(4243, signal.SIGKILL)])
+
+    def test_live_pids_finds_live_threads_behind_zombie_leader(self):
+        with tempfile.TemporaryDirectory(prefix='probe-proc-') as tmp:
+            proc_root = Path(tmp)
+            (proc_root / 'self').mkdir()
+            (proc_root / 'self' / 'status').write_text('State:\tR (running)\nUid:\t0\t0\t0\t0\n', encoding='utf-8')
+
+            def add_proc(pid: int, state: str, uid: int, tasks: list[tuple[int, str, int]] | None = None) -> None:
+                p = proc_root / str(pid)
+                p.mkdir()
+                (p / 'status').write_text(f'State:\t{state}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n', encoding='utf-8')
+                if tasks is not None:
+                    tdir = p / 'task'
+                    tdir.mkdir()
+                    for tid, tstate, tuid in tasks:
+                        tp = tdir / str(tid)
+                        tp.mkdir()
+                        (tp / 'status').write_text(
+                            f'State:\t{tstate}\nUid:\t{tuid}\t{tuid}\t{tuid}\t{tuid}\n',
+                            encoding='utf-8',
+                        )
+
+            base_pid = os.getpid() + 1000
+            add_proc(base_pid + 1, 'Z (zombie)', 65534, [(base_pid + 1, 'Z (zombie)', 65534), (base_pid + 2, 'S (sleeping)', 65534)])
+            add_proc(base_pid + 3, 'Z (zombie)', 65534, [(base_pid + 3, 'Z (zombie)', 65534)])
+            add_proc(base_pid + 4, 'S (sleeping)', 65534)
+            add_proc(base_pid + 5, 'Z (zombie)', 1000, [(base_pid + 5, 'Z (zombie)', 1000), (base_pid + 6, 'S (sleeping)', 1000)])
+
+            found = sorted(GRADE._live_pids_for_uid(65534, proc_root=proc_root))
+            self.assertEqual(found, [base_pid + 1, base_pid + 4])
+
+        if Path('/proc/self/task').is_dir():
+            code = (
+                'import ctypes, threading, time\n'
+                'threading.Thread(target=time.sleep, args=(30,)).start()\n'
+                'time.sleep(0.05)\n'
+                'ctypes.CDLL(None).pthread_exit(ctypes.c_void_p(0))\n'
+            )
+            proc = subprocess.Popen([sys.executable, '-I', '-B', '-c', code])
+            try:
+                deadline = time.monotonic() + 5.0
+                leader_zombie = False
+                while time.monotonic() < deadline:
+                    text = Path(f'/proc/{proc.pid}/status').read_text(encoding='utf-8', errors='replace')
+                    if any(line.startswith('State:') and line.split()[1] == 'Z' for line in text.splitlines()):
+                        leader_zombie = True
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(leader_zombie, 'thread-group leader did not become a zombie')
+                self.assertIn(proc.pid, GRADE._live_pids_for_uid(os.getuid()))
+            finally:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'requires root to drop privileges to nobody')
@@ -914,6 +1079,56 @@ class RootIsolationTests(unittest.TestCase):
                 tests_file = tests_copy / 'test_hidden.py'
                 self.assertEqual(tests_file.stat().st_uid, 0)
                 self.assertEqual(stat.S_IMODE(tests_file.stat().st_mode), 0o600)
+
+    def test_sigstop_survivor_does_not_hang_reaper(self):
+        task = TASKS / 't01_duration'
+        with tempfile.TemporaryDirectory(prefix='probe-sigstop-', dir='/tmp') as tmp:
+            base = Path(tmp)
+            app, tests_copy, logs = self._prepare_root_fixture(task, base)
+            drop_dir = base / 'drop'
+            drop_dir.mkdir(mode=0o777)
+            os.chmod(drop_dir, 0o777)
+            pid_file = drop_dir / 'survivor.pid'
+
+            (app / 'duration.py').write_text(
+                'import os, signal, time\n'
+                f'pid_file = {str(pid_file)!r}\n'
+                'parent = os.getpid()\n'
+                'if os.fork() == 0:\n'
+                '    os.setsid()\n'
+                '    if os.fork() == 0:\n'
+                '        for fd in range(32):\n'
+                '            try: os.close(fd)\n'
+                '            except OSError: pass\n'
+                '        open(pid_file, "w").write(str(os.getpid()))\n'
+                '        end = time.monotonic() + 20.0\n'
+                '        while time.monotonic() < end:\n'
+                '            try:\n'
+                '                os.kill(parent, 0)\n'
+                '            except ProcessLookupError:\n'
+                '                break\n'
+                '        while time.monotonic() < end:\n'
+                '            try:\n'
+                '                os.kill(-1, signal.SIGSTOP)\n'
+                '            except OSError:\n'
+                '                pass\n'
+                '        os._exit(0)\n'
+                '    os._exit(0)\n'
+                'end = time.monotonic() + 2.0\n'
+                'while time.monotonic() < end and not os.path.exists(pid_file):\n'
+                '    time.sleep(0.01)\n'
+                'def parse_duration(s): return 0\n',
+                encoding='utf-8',
+            )
+            start = time.monotonic()
+            done, reward = run_grader(task, app, logs, tests=tests_copy, timeout=15)
+            elapsed = time.monotonic() - start
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(reward, {'reward': 0, 'reward_undisputed': 0})
+            self.assertLess(elapsed, 10.0)
+            self.assertTrue(pid_file.exists(), 'sigstop survivor failed to start')
+            survivor_pid = int(pid_file.read_text(encoding='utf-8').strip())
+            self.assertFalse(is_pid_running(survivor_pid), f'sigstop survivor {survivor_pid} was not reaped')
 
 
 if __name__ == '__main__':

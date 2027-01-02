@@ -10,7 +10,7 @@ It has three users.
 
 ## Set up
 
-Use Git and Node.js 22 or newer. If `npx untilproven demo` returned an npm 404, build from source. If you already [ran the example](../README.md#try-the-demo), start at `npm run build` in the same checkout.
+Use Git and Node.js 22.12 or newer. If `npx untilproven demo` returned an npm 404, build from source. If you already [ran the example](../README.md#try-the-demo), start at `npm run build` in the same checkout.
 
 ```sh
 git clone https://github.com/ALikesToCode/UntilProven.git
@@ -200,7 +200,7 @@ untilproven challenge --commit "$REVIEW_COMMIT" --allow app.cjs \
   --expect /checks/expected.txt --solution app.cjs=/checks/own-app.cjs -- node app.cjs 8 5
 ```
 
-The command runs in the same offline sandbox as `isolate`, with the same limits. It runs on the committed files first and then with your solution in the place of `app.cjs`.
+The command runs in the same offline sandbox as `isolate`, with the same limits. It runs on the committed files first and then with your solution in the place of `app.cjs`. Each solution file keeps its own executable bit.
 
 | The work | Your solution | Answer |
 | --- | --- | --- |
@@ -214,7 +214,7 @@ It prints one JSON object with `confirmed`, a `reason`, the commit and both runs
 untilproven reject EVIDENCE_ID --reason "The command \"node app.cjs 8 5\" should print \"13\". The work prints \"85\"."
 ```
 
-The agent can read the reason, so use a case you can give away. Blanks at the end of a line and empty lines at the end don't count. Only UTF-8 text can match, so a run that prints anything else has the `stdout` `null` and counts as wrong. To check a picture or an archive, print a checksum with `sh -c 'node app.cjs | sha256sum'`. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
+The agent can read the reason, so use a case you can give away. Spaces and tabs at the end of a line and empty lines at the end don't count. Any other character does, also an invisible one such as a non-breaking space. Only UTF-8 text can match, so a run that prints anything else has the `stdout` `null` and counts as wrong. To check a picture or an archive, print a checksum with `sh -c 'node app.cjs > /tmp/out && sha256sum < /tmp/out'`. To check an exit code, print it with `sh -c 'node app.cjs; echo "exit $?"'`. Pick cases that don't depend on the time or on chance, and stop after three per piece of evidence.
 
 This needs work you can run on an input whose result the task settles. It says nothing about a layout, a refactoring or a migration. Your solution can also share your own misreading of the task. A committed file that you select and don't replace runs beside your solution too, so select as few as the command needs.
 

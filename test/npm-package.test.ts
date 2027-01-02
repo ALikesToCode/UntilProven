@@ -46,3 +46,48 @@ describe('the npm package', () => {
     }
   });
 });
+
+describe('the repository package', () => {
+  const rootManifest = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json')) as {
+    packages: Record<string, { optional?: boolean; engines?: { node?: string } }>;
+  };
+
+  it('declares a Node.js engines range that matches the test runner and ESM dependencies', () => {
+    const declared: string = rootManifest.engines?.node ?? '';
+    const match = /^>=(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(declared);
+    expect(match, `expected a >=X[.Y[.Z]] engines.node range, got ${declared}`).not.toBeNull();
+    const major = Number(match![1]);
+    const minor = Number(match![2] ?? 0);
+    // Node 22.12.0 is the floor for vitest/vite/rolldown and for CJS require() of ESM-only htmlparser2 in @forge/manifest.
+    expect(major > 22 || (major === 22 && minor >= 12), `engines.node ${declared} allows Node <22.12.0`).toBe(true);
+    expect(lock.packages['']?.engines?.node).toBe(declared);
+    for (const [name, pkg] of Object.entries(lock.packages)) {
+      if (!name || pkg.optional || !pkg.engines?.node) continue;
+      for (const floor of pkg.engines.node.matchAll(/(?:\^|>=)22\.(\d+)(?:\.(\d+))?/g)) {
+        const needMinor = Number(floor[1]);
+        expect(major > 22 || minor >= needMinor, `${name} requires Node 22.${needMinor}+, root allows ${declared}`).toBe(true);
+      }
+    }
+  });
+
+  it('keeps only overrides that match a package in the lockfile', () => {
+    const installed = new Set(
+      Object.keys(lock.packages)
+        .filter(Boolean)
+        .map((path) => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length)),
+    );
+    const overrides: Record<string, unknown> = rootManifest.overrides ?? {};
+    const check = (entries: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(entries)) {
+        if (key === '.') continue;
+        const name = key.startsWith('@')
+          ? key.replace(/^(@[^/]+\/[^@]+)(?:@.*)?$/, '$1')
+          : key.replace(/^([^@]+)(?:@.*)?$/, '$1');
+        expect(installed.has(name), `override ${name} matches no package in package-lock.json`).toBe(true);
+        if (value && typeof value === 'object') check(value as Record<string, unknown>);
+      }
+    };
+    check(overrides);
+  });
+});
