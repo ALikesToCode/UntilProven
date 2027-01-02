@@ -10,7 +10,7 @@ It has three users.
 
 ## Set up
 
-Use Git and Node.js 22 or newer. If `npx untilproven demo` returned an npm 404, build from source. If you already [ran the example](../README.md#try-the-demo), start at `npm run build` in the same checkout.
+Use Git and Node.js 22.12 or newer. If `npx untilproven demo` returned an npm 404, build from source. If you already [ran the example](../README.md#try-the-demo), start at `npm run build` in the same checkout.
 
 ```sh
 git clone https://github.com/ALikesToCode/UntilProven.git

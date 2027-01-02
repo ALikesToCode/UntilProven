@@ -14,7 +14,7 @@ npm test
 npm run typecheck
 ```
 
-Both need only Node.js 22 or newer. `npm run check` also runs `forge lint`, which needs the Forge CLI.
+Both need only Node.js 22.12 or newer. `npm run check` also runs `forge lint`, which needs the Forge CLI.
 
 - Keep `src/core/`, `src/services/` and `src/local/` free of Forge imports. `test/boundary.test.ts` fails when one appears.
 - A change in behaviour comes with a test.
