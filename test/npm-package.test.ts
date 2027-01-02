@@ -70,4 +70,24 @@ describe('the repository package', () => {
       }
     }
   });
+
+  it('keeps only overrides that match a package in the lockfile', () => {
+    const installed = new Set(
+      Object.keys(lock.packages)
+        .filter(Boolean)
+        .map((path) => path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length)),
+    );
+    const overrides: Record<string, unknown> = rootManifest.overrides ?? {};
+    const check = (entries: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(entries)) {
+        if (key === '.') continue;
+        const name = key.startsWith('@')
+          ? key.replace(/^(@[^/]+\/[^@]+)(?:@.*)?$/, '$1')
+          : key.replace(/^([^@]+)(?:@.*)?$/, '$1');
+        expect(installed.has(name), `override ${name} matches no package in package-lock.json`).toBe(true);
+        if (value && typeof value === 'object') check(value as Record<string, unknown>);
+      }
+    };
+    check(overrides);
+  });
 });
