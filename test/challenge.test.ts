@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -305,6 +306,48 @@ describe('untilproven challenge', () => {
     const result = await challenge('own.sh');
     expect(result.code, result.err || result.out).toBe(EXIT.ok);
     expect(JSON.parse(result.out)).toMatchObject({ confirmed: true, work: null, solution: { stdout: '13\n' } });
+  });
+
+  it.runIf(sandboxWorks())('documents a checksum example that preserves a non-zero exit code', async () => {
+    const doc = readFileSync(join(__dirname, '..', 'docs', 'local.md'), 'utf8');
+    const match = /print a checksum with `sh -c '([^']+)'`/.exec(doc);
+    expect(match, 'checksum example in docs/local.md').not.toBeNull();
+    const snippet = match![1]!.replace('node app.cjs', 'sh sum.sh');
+
+    const payload = Buffer.from([0x80, 0xff]);
+    const digest = `${createHash('sha256').update(payload).digest('hex')}  -\n`;
+    writeFileSync(join(cwd, 'expected.txt'), digest);
+    writeFileSync(join(cwd, 'sum.sh'), "printf '\\200\\377'\nexit 7\n");
+    git(cwd, 'commit', '--quiet', '-am', 'Print bytes then fail');
+    writeFileSync(join(cwd, 'own.sh'), "printf '\\200\\377'\n");
+
+    const failedAfterBytes = await cli(
+      'challenge', '--allow', 'sum.sh', '--expect', 'expected.txt',
+      '--solution', 'sum.sh=own.sh', '--', 'sh', '-c', snippet,
+    );
+    expect(failedAfterBytes.code, failedAfterBytes.err || failedAfterBytes.out).toBe(EXIT.ok);
+    expect(JSON.parse(failedAfterBytes.out)).toMatchObject({
+      confirmed: true,
+      work: { exitCode: 7 },
+      solution: { exitCode: 0, stdout: digest },
+    });
+
+    const emptyDigest = `${createHash('sha256').update(Buffer.alloc(0)).digest('hex')}  -\n`;
+    writeFileSync(join(cwd, 'expected.txt'), emptyDigest);
+    writeFileSync(join(cwd, 'sum.sh'), 'exit 3\n');
+    git(cwd, 'commit', '--quiet', '-am', 'Fail with empty output');
+    writeFileSync(join(cwd, 'own.sh'), ':\n');
+
+    const failedEmpty = await cli(
+      'challenge', '--allow', 'sum.sh', '--expect', 'expected.txt',
+      '--solution', 'sum.sh=own.sh', '--', 'sh', '-c', snippet,
+    );
+    expect(failedEmpty.code, failedEmpty.err || failedEmpty.out).toBe(EXIT.ok);
+    expect(JSON.parse(failedEmpty.out)).toMatchObject({
+      confirmed: true,
+      work: { exitCode: 3 },
+      solution: { exitCode: 0, stdout: emptyDigest },
+    });
   });
 
   it.runIf(process.platform === 'linux' && !sandboxWorks())('says so when the sandbox cannot start', async () => {
