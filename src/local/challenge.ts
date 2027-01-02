@@ -73,20 +73,32 @@ function read(cwd: string, file: string): Buffer {
   }
 }
 
+function splitSolution(files: SelectedFile[], pair: string): { index: number; file: string } {
+  let index = -1;
+  for (let i = 0; i < files.length; i++) {
+    const path = files[i]!.path;
+    if (pair.startsWith(path + '=') && (index < 0 || path.length > files[index]!.path.length)) index = i;
+  }
+  if (index >= 0) {
+    const file = pair.slice(files[index]!.path.length + 1);
+    if (!file) throw new PodError('invalid', 'Use --solution PATH=FILE.');
+    return { index, file };
+  }
+  const at = pair.indexOf('=');
+  if (at < 1 || at === pair.length - 1) throw new PodError('invalid', 'Use --solution PATH=FILE.');
+  throw new PodError('invalid', `--solution can only replace a file that --allow selects, and ${pair.slice(0, at)} is not one.`);
+}
+
 /** The selected files with each PATH=FILE put in place. */
 function swap(cwd: string, files: SelectedFile[], solutions: string[]): { files: SelectedFile[]; digest: string } {
   const out = [...files];
   const hash = createHash('sha256');
   for (const pair of solutions) {
-    const at = pair.indexOf('=');
-    if (at < 1 || at === pair.length - 1) throw new PodError('invalid', 'Use --solution PATH=FILE.');
-    const path = pair.slice(0, at);
-    const i = out.findIndex((file) => file.path === path);
-    if (i < 0) throw new PodError('invalid', `--solution can only replace a file that --allow selects, and ${path} is not one.`);
-    if (out[i] !== files[i]) throw new PodError('invalid', `Give only one --solution for ${path}.`);
-    const bytes = read(cwd, pair.slice(at + 1));
+    const { index, file } = splitSolution(files, pair);
+    if (out[index] !== files[index]) throw new PodError('invalid', `Give only one --solution for ${files[index]!.path}.`);
+    const bytes = read(cwd, file);
     hash.update(bytes);
-    out[i] = { ...out[i]!, bytes };
+    out[index] = { ...out[index]!, bytes };
   }
   return { files: out, digest: hash.digest('hex') };
 }

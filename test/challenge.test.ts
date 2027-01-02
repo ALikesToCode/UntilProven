@@ -131,6 +131,23 @@ describe('untilproven challenge', () => {
     expect(result.out).toBe('');
   });
 
+  it('validates --solution pairs when a committed path contains =', async () => {
+    writeFileSync(join(cwd, 'a=b.sh'), 'echo "$1$2"\n');
+    git(cwd, 'add', 'a=b.sh');
+    git(cwd, 'commit', '--quiet', '-m', 'Add a path with an equals sign');
+    const missingFile = await cli(
+      'challenge', '--allow', 'a=b.sh', '--expect', 'expected.txt', '--solution', 'a=b.sh=', '--', 'sh', 'a=b.sh', '8', '5',
+    );
+    expect(missingFile.code).toBe(EXIT.error);
+    expect(missingFile.err).toContain('Use --solution PATH=FILE.');
+    const duplicate = await cli(
+      'challenge', '--allow', 'a=b.sh', '--expect', 'expected.txt',
+      '--solution', 'a=b.sh=own.sh', '--solution', 'a=b.sh=same-mistake.sh', '--', 'sh', 'a=b.sh', '8', '5',
+    );
+    expect(duplicate.code).toBe(EXIT.error);
+    expect(duplicate.err).toContain('only one --solution for a=b.sh');
+  });
+
   it('says on another system that the sandbox needs Linux', async () => {
     const here = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { ...here, value: 'darwin' });
@@ -182,6 +199,35 @@ describe('untilproven challenge', () => {
     const unproven = await challenge('own.sh');
     expect(unproven.code).toBe(EXIT.notProven);
     expect(JSON.parse(unproven.out)).toMatchObject({ confirmed: false, solution: { exitCode: 0, stdout: null } });
+  });
+
+  it.runIf(sandboxWorks())('replaces a committed path containing = without breaking the plain form', async () => {
+    writeFileSync(join(cwd, 'a=b.sh'), 'echo "$1$2"\n');
+    writeFileSync(join(cwd, 'a'), 'echo wrong\n');
+    git(cwd, 'add', 'a=b.sh', 'a');
+    git(cwd, 'commit', '--quiet', '-m', 'Add paths with and without =');
+    writeFileSync(join(cwd, 'own=1.sh'), 'echo "$(($1 + $2))"\n');
+
+    const withEquals = await cli(
+      'challenge', '--allow', 'a=b.sh', '--allow', 'a', '--expect', 'expected.txt',
+      '--solution', 'a=b.sh=own=1.sh', '--', 'sh', 'a=b.sh', '8', '5',
+    );
+    expect(withEquals.code, withEquals.err || withEquals.out).toBe(EXIT.ok);
+    expect(JSON.parse(withEquals.out)).toMatchObject({ confirmed: true, solution: { stdout: '13\n' } });
+
+    const inlineFlag = await cli(
+      'challenge', '--allow', 'a=b.sh', '--expect', 'expected.txt',
+      '--solution=a=b.sh=own=1.sh', '--', 'sh', 'a=b.sh', '8', '5',
+    );
+    expect(inlineFlag.code, inlineFlag.err || inlineFlag.out).toBe(EXIT.ok);
+    expect(JSON.parse(inlineFlag.out)).toMatchObject({ confirmed: true, solution: { stdout: '13\n' } });
+
+    const plainTarget = await cli(
+      'challenge', '--allow', 'a=b.sh', '--allow', 'a', '--expect', 'expected.txt',
+      '--solution', 'a=own=1.sh', '--', 'sh', 'a', '8', '5',
+    );
+    expect(plainTarget.code, plainTarget.err || plainTarget.out).toBe(EXIT.ok);
+    expect(JSON.parse(plainTarget.out)).toMatchObject({ confirmed: true, solution: { stdout: '13\n' } });
   });
 
   it.runIf(sandboxWorks())('takes work that floods its output as a wrong result', async () => {
