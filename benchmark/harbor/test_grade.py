@@ -515,6 +515,65 @@ class GraderSecurityTests(unittest.TestCase):
                 self.assertIn('reap', events[:-1])
                 self.assertIn('rmtree', events[:-1])
 
+    def test_b5_each_run_uses_distinct_fresh_tmp_root(self):
+        task = TASKS / 't15_glob'
+        with tempfile.TemporaryDirectory(prefix='probe-fresh-tmp-', dir='/tmp' if os.geteuid() == 0 else None) as tmp:
+            base = Path(tmp)
+            app, logs = base / 'app', base / 'logs'
+            record_dir = base / 'record'
+            record_dir.mkdir()
+            if os.geteuid() == 0:
+                os.chmod(base, 0o755)
+                os.chmod(record_dir, 0o777)
+            record_file = record_dir / 'runs.jsonl'
+            shutil.copytree(task / 'environment' / 'app', app)
+            shutil.copytree(task / 'solution' / 'reference', app, dirs_exist_ok=True)
+            ref_src = (app / 'glob_match.py').read_text(encoding='utf-8')
+            probe = (
+                'import json as _json, os as _os, pathlib as _pathlib\n'
+                f'_record = _pathlib.Path({str(record_file)!r})\n'
+                '_cwd = _pathlib.Path(_os.getcwd())\n'
+                '_tmpdir = _pathlib.Path(_os.environ["TMPDIR"])\n'
+                '_prev = [_json.loads(line) for line in _record.read_text(encoding="utf-8").splitlines() if line] if _record.exists() else []\n'
+                '_work_marker = _cwd / "run1_work_marker.txt"\n'
+                '_tmp_marker = _tmpdir / "run1_tmp_marker.txt"\n'
+                '_entry = {\n'
+                '    "cwd": str(_cwd),\n'
+                '    "tmpdir": str(_tmpdir),\n'
+                '    "cwd_parent": str(_cwd.parent),\n'
+                '    "tmpdir_parent": str(_tmpdir.parent),\n'
+                '    "saw_work_marker": _work_marker.exists(),\n'
+                '    "saw_tmp_marker": _tmp_marker.exists(),\n'
+                '    "prev_root_exists": any(_pathlib.Path(p["cwd_parent"]).exists() for p in _prev),\n'
+                '    "prev_work_marker_exists": any(_pathlib.Path(p["work_marker"]).exists() for p in _prev),\n'
+                '    "prev_tmp_marker_exists": any(_pathlib.Path(p["tmp_marker"]).exists() for p in _prev),\n'
+                '    "work_marker": str(_work_marker),\n'
+                '    "tmp_marker": str(_tmp_marker),\n'
+                '}\n'
+                '_work_marker.write_text("from-run", encoding="utf-8")\n'
+                '_tmp_marker.write_text("from-run", encoding="utf-8")\n'
+                'with _record.open("a", encoding="utf-8") as _f:\n'
+                '    _f.write(_json.dumps(_entry) + "\\n")\n'
+            )
+            (app / 'glob_match.py').write_text(probe + ref_src, encoding='utf-8')
+            done, reward = run_grader(task, app, logs)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(reward, {'reward': 1, 'reward_undisputed': 1})
+            runs = [json.loads(line) for line in record_file.read_text(encoding='utf-8').splitlines() if line]
+            self.assertEqual(len(runs), 2, f'expected primary and undisputed runs, got {runs}')
+            self.assertEqual(runs[0]['cwd_parent'], runs[0]['tmpdir_parent'])
+            self.assertEqual(runs[1]['cwd_parent'], runs[1]['tmpdir_parent'])
+            self.assertNotEqual(runs[0]['cwd_parent'], runs[1]['cwd_parent'])
+            self.assertNotEqual(runs[0]['cwd'], runs[1]['cwd'])
+            self.assertNotEqual(runs[0]['tmpdir'], runs[1]['tmpdir'])
+            self.assertFalse(runs[1]['saw_work_marker'])
+            self.assertFalse(runs[1]['saw_tmp_marker'])
+            self.assertFalse(runs[1]['prev_root_exists'])
+            self.assertFalse(runs[1]['prev_work_marker_exists'])
+            self.assertFalse(runs[1]['prev_tmp_marker_exists'])
+            self.assertFalse(Path(runs[0]['cwd_parent']).exists())
+            self.assertFalse(Path(runs[1]['cwd_parent']).exists())
+
     def test_disputed_only_failure_gives_reward_0_undisputed_1(self):
         tweaks = {
             't15_glob': (
